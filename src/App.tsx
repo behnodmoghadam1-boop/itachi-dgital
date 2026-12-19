@@ -248,11 +248,11 @@ export default function App() {
           {order.crypto_tx_hash && <small>TX: {order.crypto_network} · {order.crypto_tx_hash}</small>}
           {order.receipt_storage_path && <small>رسید: {order.receipt_storage_path}</small>}
           <div className="admin-actions">
-            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"verified" }).catch((e)=>setAdminError(e.message))}>تأیید پرداخت</button>
-            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"rejected" }).catch((e)=>setAdminError(e.message))}>رد پرداخت</button>
-            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"processing" }).catch((e)=>setAdminError(e.message))}>در حال آماده‌سازی</button>
+            {order.payment_status === "submitted" && <><button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"verified" }).catch((e)=>setAdminError(e.message))}>تأیید پرداخت</button>
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"rejected" }).catch((e)=>setAdminError(e.message))}>رد پرداخت</button></>}
+            {order.payment_status === "verified" && <><button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"processing" }).catch((e)=>setAdminError(e.message))}>در حال آماده‌سازی</button>
             <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"ready" }).catch((e)=>setAdminError(e.message))}>آماده تحویل</button>
-            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"delivered" }).catch((e)=>setAdminError(e.message))}>تحویل شد</button>
+            {order.fulfillment_status === "ready" && <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"delivered" }).catch((e)=>setAdminError(e.message))}>تحویل شد</button>}</>}
           </div>
         </article>)}</div>
         <div className="admin-campaign-head"><h3>مدیریت گروه‌های دارای رضایت</h3><button onClick={() => { const message = window.prompt("متن پیام کمپین (حداکثر ۱۰۰۰ کاراکتر)"); if (message?.trim()) adminAction({ action:"broadcast", message }).catch((e)=>setAdminError(e.message)); }}>ارسال پیام به گروه‌های فعال</button></div>
