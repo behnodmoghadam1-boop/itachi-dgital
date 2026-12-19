@@ -25,22 +25,22 @@ export default async (req: Request) => {
   const supabaseUrl=env("SUPABASE_URL"), serviceKey=env("SUPABASE_SERVICE_ROLE_KEY"), botToken=env("TELEGRAM_BOT_TOKEN");
   if (!supabaseUrl || !serviceKey || !botToken) return json({ error:"Gift request service is not configured." },503);
   let body: any;
-  try { const raw=await req.text(); if(raw.length>7_500_000) return json({error:"Image upload is too large."},413); body=JSON.parse(raw); }
+  try { const raw=await req.text(); if(raw.length>6_000_000) return json({error:"Image upload is too large."},413); body=JSON.parse(raw); }
   catch { return json({error:"Invalid JSON."},400); }
   const user=await verify(String(body.initData??""),botToken);
   if(!user) return json({error:"Invalid Telegram session."},401);
   const mime=String(body.contentType??"");
   const extension = mime==="image/jpeg"?"jpg":mime==="image/png"?"png":mime==="image/webp"?"webp":null;
-  if(!extension || typeof body.base64!=="string" || body.base64.length>7_000_000) return json({error:"Only JPEG, PNG, and WEBP images up to 5 MB are accepted."},400);
+  if(!extension || typeof body.base64!=="string" || body.base64.length>5_600_000) return json({error:"Only JPEG, PNG, and WEBP images up to 5 MB are accepted."},400);
   const style=typeof body.requestedStyle==="string"?body.requestedStyle.trim().slice(0,500):"";
   let binary: string;
   try { binary=atob(body.base64); } catch { return json({error:"Invalid image encoding."},400); }
-  if(binary.length<100 || binary.length>5*1024*1024) return json({error:"Image must be between 100 bytes and 5 MB."},400);
+  if(binary.length<100 || binary.length>4*1024*1024) return json({error:"Image must be between 100 bytes and 5 MB."},400);
   const bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
   const db=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
   const bucket="gift-uploads";
-  const {error: bucketError}=await db.storage.createBucket(bucket,{public:false,fileSizeLimit:"5MB",allowedMimeTypes:["image/jpeg","image/png","image/webp"]});
+  const {error: bucketError}=await db.storage.createBucket(bucket,{public:false,fileSizeLimit:"4MB",allowedMimeTypes:["image/jpeg","image/png","image/webp"]});
   if(bucketError && !/already exists|duplicate|resource already exists/i.test(bucketError.message)) return json({error:"Private image storage could not be initialized."},500);
   const path=`${user.id}/${crypto.randomUUID()}.${extension}`;
   const {error: uploadError}=await db.storage.from(bucket).upload(path,bytes,{contentType:mime,upsert:false});
