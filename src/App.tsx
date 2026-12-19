@@ -54,6 +54,7 @@ export default function App() {
   const [adminData, setAdminData] = useState<any>(null);
   const [adminError, setAdminError] = useState("");
   const [adminBusy, setAdminBusy] = useState(false);
+  const [giftPreviewUrl, setGiftPreviewUrl] = useState("");
   const adminMode = new URLSearchParams(window.location.search).get("admin") === "1";
   const t = words[lang] ?? words.fa;
 
@@ -136,6 +137,18 @@ export default function App() {
   function changeQuantity(index: number, delta: number) {
     setCart((old) => old.map((line, i) => i === index ? { ...line, quantity: Math.max(1, line.quantity + delta) } : line));
   }
+  async function previewGiftImage(giftId: string) {
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData) return;
+    const response = await fetch("/.netlify/functions/admin-dashboard", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "gift_image", giftId, initData }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error ?? "پیش‌نمایش تصویر در دسترس نیست.");
+    setGiftPreviewUrl(result.url);
+  }
+
   async function adminAction(payload: Record<string, unknown>) {
     const initData = window.Telegram?.WebApp?.initData;
     if (!initData) return;
@@ -214,7 +227,8 @@ export default function App() {
         </article>)}</div>
         <div className="admin-campaign-head"><h3>مدیریت گروه‌های دارای رضایت</h3><button onClick={() => { const message = window.prompt("متن پیام کمپین (حداکثر ۱۰۰۰ کاراکتر)"); if (message?.trim()) adminAction({ action:"broadcast", message }).catch((e)=>setAdminError(e.message)); }}>ارسال پیام به گروه‌های فعال</button></div>
         <div className="admin-products">{(adminData.groups ?? []).map((group: any) => <div key={group.id}><span>{group.chat_title ?? group.chat_id} · {group.is_enabled ? "فعال" : "غیرفعال"} · سقف روزانه: {group.daily_limit}</span><button onClick={() => adminAction({ action:"group_toggle", groupId:group.id, enabled:!group.is_enabled }).catch((e)=>setAdminError(e.message))}>{group.is_enabled ? "غیرفعال‌سازی" : "فعال‌سازی"}</button></div>)}</div>
-        <h3>درخواست‌های GIF و هدیه</h3><div className="admin-products">{(adminData.gifts ?? []).map((gift: any) => <div key={gift.id}><span>{gift.customer_telegram_id} · {gift.requested_style ?? "بدون توضیح"} · {gift.status}</span></div>)}</div>
+        <h3>درخواست‌های GIF و هدیه</h3><div className="admin-products">{(adminData.gifts ?? []).map((gift: any) => <div key={gift.id}><span>{gift.customer_telegram_id} · {gift.requested_style ?? "بدون توضیح"} · {gift.status}</span><button onClick={() => previewGiftImage(gift.id).catch((e)=>setAdminError(e.message))}>دیدن تصویر</button><button onClick={() => adminAction({action:"update_gift",giftId:gift.id,status:"in_progress"}).catch((e)=>setAdminError(e.message))}>شروع</button><button onClick={() => adminAction({action:"update_gift",giftId:gift.id,status:"completed"}).catch((e)=>setAdminError(e.message))}>تکمیل</button></div>)}</div>
+        {giftPreviewUrl && <div className="gift-preview"><a href={giftPreviewUrl} target="_blank" rel="noreferrer">بازکردن تصویر خصوصی (لینک موقت)</a><button onClick={()=>setGiftPreviewUrl("")}>بستن</button></div>}
         <h3>قیمت‌گذاری محصولات</h3><div className="admin-products">{(adminData.products ?? []).map((product: any) => <div key={product.id}><span>{product.title?.fa ?? product.slug}</span><button onClick={() => { const toman = Number(window.prompt("قیمت جدید به تومان", String(Math.round(product.price_irr/10)))); if (Number.isSafeInteger(toman) && toman >= 0) adminAction({ action:"set_price", productId:product.id, priceIrr:toman*10, priceOnRequest:false }).catch((e)=>setAdminError(e.message)); }}>تغییر قیمت</button><button onClick={() => adminAction({ action:"set_price", productId:product.id, priceIrr:0, priceOnRequest:true }).catch((e)=>setAdminError(e.message))}>استعلام قیمت</button></div>)}</div>
       </>}
     </section>}
