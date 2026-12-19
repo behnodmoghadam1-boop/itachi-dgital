@@ -60,15 +60,16 @@ export default async (req: Request) => {
   if (adminError) return json({ error: "Could not initialize administrator profile." }, 500);
 
   if (body.action === "list") {
-    const [orders, products, settings, groups, gifts] = await Promise.all([
+    const [orders, products, settings, groups, gifts, inventory] = await Promise.all([
       db.from("orders").select("id,order_number,customer_telegram_id,customer_username,customer_name,amount_irr,payment_method,payment_status,fulfillment_status,customer_note,admin_note,created_at,crypto_network,crypto_tx_hash,receipt_storage_path,order_items(product_snapshot,quantity,unit_price_irr,configuration)").order("created_at", { ascending: false }).limit(100),
       db.from("products").select("id,slug,title,price_irr,is_active,metadata").order("sort_order"),
       db.from("store_settings").select("key,value"),
       db.from("group_campaigns").select("id,chat_id,chat_title,approved_by_telegram_id,consent_at,is_enabled,quiet_hours,daily_limit").order("created_at", { ascending: false }),
       db.from("gift_requests").select("id,customer_telegram_id,source_image_path,requested_style,status,admin_note,created_at").order("created_at", { ascending: false }).limit(100),
+      db.from("virtual_number_inventory").select("id,product_id,provider,country,number_type,price_irr,stock_count,is_active,notes").order("created_at", { ascending: false }),
     ]);
-    if (orders.error || products.error || settings.error || groups.error || gifts.error) return json({ error: "Could not load admin data." }, 500);
-    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data, groups: groups.data, gifts: gifts.data });
+    if (orders.error || products.error || settings.error || groups.error || gifts.error || inventory.error) return json({ error: "Could not load admin data." }, 500);
+    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data, groups: groups.data, gifts: gifts.data, inventory: inventory.data });
   }
 
   if (body.action === "update_order") {
@@ -82,6 +83,44 @@ export default async (req: Request) => {
     });
     if (error) return json({ error: "Order update rejected by database permissions or validation." }, 422);
     return json({ ok: true, result: data });
+  }
+
+  if (body.action === "inventory_add") {
+    if (!uuid(body.productId) || !["NoriP","Ripe","Other"].includes(body.provider) ||
+        typeof body.country !== "string" || body.country.trim().length < 2 ||
+        typeof body.numberType !== "string" || body.numberType.trim().length < 2 ||
+        !Number.isSafeInteger(body.priceIrr) || body.priceIrr < 0 ||
+        !Number.isInteger(body.stockCount) || body.stockCount < 0) {
+      return json({ error: "Invalid virtual-number inventory fields." }, 400);
+    }
+    const { data, error } = await db.from("virtual_number_inventory").insert({
+      product_id:body.productId, provider:body.provider, country:body.country.trim().slice(0,80),
+      number_type:body.numberType.trim().slice(0,80), price_irr:body.priceIrr, stock_count:body.stockCount,
+      is_active:true,
+    }).select("id,provider,country,number_type,price_irr,stock_count").single();
+    if (error) return json({ error:"Could not add inventory item." },422);
+    await db.from("admin_audit_logs").insert({
+      telegram_user_id:user.id, action:"virtual_number_inventory_added", entity_type:"virtual_number_inventory", entity_id:data.id,
+      details:{provider:data.provider,country:data.country,stock_count:data.stock_count},
+    });
+    return json({ok:true,item:data});
+  }
+
+  if (body.action === "inventory_update") {
+    if (!uuid(body.inventoryId)) return json({error:"Invalid inventory ID."},400);
+    const updates: Record<string,unknown> = {};
+    if (typeof body.stockCount === "number" && Number.isInteger(body.stockCount) && body.stockCount>=0) updates.stock_count=body.stockCount;
+    if (typeof body.isActive === "boolean") updates.is_active=body.isActive;
+    if (typeof body.priceIrr === "number" && Number.isSafeInteger(body.priceIrr) && body.priceIrr>=0) updates.price_irr=body.priceIrr;
+    if (!Object.keys(updates).length) return json({error:"No valid inventory changes."},400);
+    updates.updated_at=new Date().toISOString();
+    const {data,error}=await db.from("virtual_number_inventory").update(updates).eq("id",body.inventoryId)
+      .select("id,provider,country,number_type,price_irr,stock_count,is_active").single();
+    if(error) return json({error:"Could not update inventory."},422);
+    await db.from("admin_audit_logs").insert({
+      telegram_user_id:user.id,action:"virtual_number_inventory_updated",entity_type:"virtual_number_inventory",entity_id:body.inventoryId,details:updates,
+    });
+    return json({ok:true,item:data});
   }
 
   if (body.action === "gift_image") {
