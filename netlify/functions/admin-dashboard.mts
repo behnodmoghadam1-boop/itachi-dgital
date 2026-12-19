@@ -1,0 +1,99 @@
+import { createClient } from "@supabase/supabase-js";
+
+type TgUser = { id: number; username?: string; first_name?: string; last_name?: string; language_code?: string };
+const env = (key: string) => Netlify.env.get(key)?.trim() ?? "";
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+async function hmac(key: ArrayBuffer | Uint8Array, message: string) {
+  const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message)));
+}
+const toHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+async function verifyInitData(initData: string, token: string): Promise<TgUser | null> {
+  if (!initData || initData.length > 16_384) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  const authDate = Number(params.get("auth_date"));
+  const userRaw = params.get("user");
+  const now = Math.floor(Date.now() / 1000);
+  if (!hash || !/^[a-f0-9]{64}$/i.test(hash) || !Number.isInteger(authDate) || authDate > now + 60 || now - authDate > 86_400 || !userRaw) return null;
+  params.delete("hash"); params.delete("signature");
+  const check = Array.from(params.entries()).sort(([a],[b]) => a.localeCompare(b)).map(([k,v]) => `${k}=${v}`).join("\n");
+  const secret = await hmac(new TextEncoder().encode("WebAppData"), token);
+  if (toHex(await hmac(secret, check)) !== hash.toLowerCase()) return null;
+  try {
+    const user = JSON.parse(userRaw) as TgUser;
+    return Number.isSafeInteger(user.id) && user.id > 0 ? user : null;
+  } catch { return null; }
+}
+function uuid(v: unknown): v is string {
+  return typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+}
+
+export default async (req: Request) => {
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  const supabaseUrl = env("SUPABASE_URL");
+  const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+  const botToken = env("TELEGRAM_BOT_TOKEN");
+  if (!supabaseUrl || !serviceKey || !botToken) return json({ error: "Admin API is not configured." }, 503);
+
+  let body: any;
+  try {
+    const raw = await req.text();
+    if (raw.length > 32_768) return json({ error: "Request too large." }, 413);
+    body = JSON.parse(raw);
+  } catch { return json({ error: "Invalid JSON." }, 400); }
+
+  const user = await verifyInitData(String(body.initData ?? ""), botToken);
+  if (!user) return json({ error: "Invalid Telegram session." }, 401);
+
+  const allowedIds = env("TELEGRAM_ADMIN_IDS").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!allowedIds.includes(String(user.id))) return json({ error: "Administrator access denied." }, 403);
+
+  const ownerId = env("TELEGRAM_OWNER_ID");
+  const role = ownerId && String(user.id) === ownerId ? "owner" : "admin";
+  const db = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  const displayName = [user.first_name, user.last_name].filter(Boolean).join(" ") || null;
+  const { error: adminError } = await db.from("telegram_admins").upsert({
+    telegram_user_id: user.id, username: user.username ?? null, display_name: displayName, role, is_active: true,
+  }, { onConflict: "telegram_user_id" });
+  if (adminError) return json({ error: "Could not initialize administrator profile." }, 500);
+
+  if (body.action === "list") {
+    const [orders, products, settings] = await Promise.all([
+      db.from("orders").select("id,order_number,customer_telegram_id,customer_username,customer_name,amount_irr,payment_method,payment_status,fulfillment_status,customer_note,admin_note,created_at,crypto_network,crypto_tx_hash,receipt_storage_path,order_items(product_snapshot,quantity,unit_price_irr,configuration)").order("created_at", { ascending: false }).limit(100),
+      db.from("products").select("id,slug,title,price_irr,is_active,metadata").order("sort_order"),
+      db.from("store_settings").select("key,value"),
+    ]);
+    if (orders.error || products.error || settings.error) return json({ error: "Could not load admin data." }, 500);
+    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data });
+  }
+
+  if (body.action === "update_order") {
+    if (!uuid(body.orderId)) return json({ error: "Invalid order ID." }, 400);
+    const { data, error } = await db.rpc("admin_update_order", {
+      p_admin_telegram_id: user.id,
+      p_order_id: body.orderId,
+      p_payment_status: body.paymentStatus ?? null,
+      p_fulfillment_status: body.fulfillmentStatus ?? null,
+      p_admin_note: typeof body.adminNote === "string" ? body.adminNote.slice(0, 1000) : null,
+    });
+    if (error) return json({ error: "Order update rejected by database permissions or validation." }, 422);
+    return json({ ok: true, result: data });
+  }
+
+  if (body.action === "set_price") {
+    if (role !== "owner" && role !== "admin") return json({ error: "Only owner/admin can change prices." }, 403);
+    if (!uuid(body.productId) || !Number.isSafeInteger(body.priceIrr) || body.priceIrr < 0) return json({ error: "Invalid product price." }, 400);
+    const { data, error } = await db.rpc("admin_set_product_price", {
+      p_admin_telegram_id: user.id,
+      p_product_id: body.productId,
+      p_price_irr: body.priceIrr,
+      p_price_on_request: Boolean(body.priceOnRequest),
+    });
+    if (error) return json({ error: "Price update rejected by database permissions or validation." }, 422);
+    return json({ ok: true, result: data });
+  }
+
+  return json({ error: "Unknown action." }, 400);
+};
