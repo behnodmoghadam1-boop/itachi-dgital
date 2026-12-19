@@ -125,11 +125,15 @@ export default async (req: Request) => {
   const text = message.text.trim();
   const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
 
-  if (command === "/start" || command === "/id") {
+  if (command === "/id") {
+    await reply(chatId, `شناسه عددی تلگرام شما: ${user.id}`);
+    return Response.json({ ok: true });
+  }
+
+  if (command === "/start") {
     const missing = await checkRequiredMembership(user.id);
     if (missing.length) {
       const buttons = missing.map((channel) => [{ text: "عضویت در " + channel.username, url: channel.url }]);
-      buttons.push([{ text: "بررسی عضویت /verify", callback_data: "verify_unavailable_use_command" }]);
       await reply(chatId,
         `سلام ${user.first_name ?? ""} 🌐
 برای استفاده از فروشگاه، ابتدا عضو کانال‌های زیر شو و سپس دستور /verify را بفرست:
