@@ -126,7 +126,13 @@ export default async (req: Request) => {
 
   if (message.chat.type === "group" || message.chat.type === "supergroup") {
     if (command === "/campaign_on" || command === "/campaign_off") {
-      const member = await telegram("getChatMember", { chat_id: chatId, user_id: user.id }) as { result?: { status?: string } };
+      let member: { result?: { status?: string } };
+      try {
+        member = await telegram("getChatMember", { chat_id: chatId, user_id: user.id }) as { result?: { status?: string } };
+      } catch {
+        await reply(chatId, "برای مدیریت عضویت کمپین، لطفاً دسترسی مدیر به ربات بدهید و دوباره تلاش کنید.");
+        return Response.json({ ok: true });
+      }
       if (!["administrator", "creator"].includes(member.result?.status ?? "")) {
         await reply(chatId, "فقط مدیران گروه می‌توانند عضویت در کمپین‌های اطلاع‌رسانی را فعال یا غیرفعال کنند.");
         return Response.json({ ok: true });
