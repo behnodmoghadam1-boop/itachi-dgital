@@ -60,16 +60,17 @@ export default async (req: Request) => {
   if (adminError) return json({ error: "Could not initialize administrator profile." }, 500);
 
   if (body.action === "list") {
-    const [orders, products, settings, groups, gifts, inventory] = await Promise.all([
+    const [orders, products, settings, groups, gifts, inventory, audit] = await Promise.all([
       db.from("orders").select("id,order_number,customer_telegram_id,customer_username,customer_name,amount_irr,payment_method,payment_status,fulfillment_status,customer_note,admin_note,created_at,crypto_network,crypto_tx_hash,receipt_storage_path,order_items(product_snapshot,quantity,unit_price_irr,configuration)").order("created_at", { ascending: false }).limit(100),
       db.from("products").select("id,slug,title,price_irr,is_active,metadata").order("sort_order"),
       db.from("store_settings").select("key,value"),
       db.from("group_campaigns").select("id,chat_id,chat_title,approved_by_telegram_id,consent_at,is_enabled,quiet_hours,daily_limit").order("created_at", { ascending: false }),
       db.from("gift_requests").select("id,customer_telegram_id,source_image_path,requested_style,status,admin_note,created_at").order("created_at", { ascending: false }).limit(100),
       db.from("virtual_number_inventory").select("id,product_id,provider,country,number_type,price_irr,stock_count,is_active,notes").order("created_at", { ascending: false }),
+      db.from("admin_audit_logs").select("id,telegram_user_id,action,entity_type,entity_id,details,created_at").order("created_at", { ascending: false }).limit(100),
     ]);
-    if (orders.error || products.error || settings.error || groups.error || gifts.error || inventory.error) return json({ error: "Could not load admin data." }, 500);
-    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data, groups: groups.data, gifts: gifts.data, inventory: inventory.data });
+    if (orders.error || products.error || settings.error || groups.error || gifts.error || inventory.error || audit.error) return json({ error: "Could not load admin data." }, 500);
+    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data, groups: groups.data, gifts: gifts.data, inventory: inventory.data, audit: audit.data });
   }
 
   if (body.action === "update_order") {
