@@ -83,6 +83,24 @@ export default async (req: Request) => {
       p_admin_note: typeof body.adminNote === "string" ? body.adminNote.slice(0, 1000) : null,
     });
     if (error) return json({ error: "Order update rejected by database permissions or validation." }, 422);
+    const { data: updatedOrder } = await db.from("orders")
+      .select("customer_telegram_id,customer_locale,order_number,payment_status,fulfillment_status")
+      .eq("id", body.orderId).single();
+    if (updatedOrder?.customer_telegram_id) {
+      let customerMessage = "";
+      if (updatedOrder.payment_status === "verified") customerMessage = "پرداخت سفارش شما تأیید شد؛ لطفاً صبور باشید تا سفارش آماده شود.";
+      if (updatedOrder.fulfillment_status === "ready") customerMessage = "سفارش شما آماده تحویل است. برای دریافت با پشتیبانی در ارتباط باشید.";
+      if (updatedOrder.fulfillment_status === "delivered") customerMessage = "سفارش شما تحویل شد. از خرید شما سپاسگزاریم.";
+      if (updatedOrder.fulfillment_status === "cancelled") customerMessage = "وضعیت سفارش شما لغو شد. برای پیگیری با پشتیبانی تماس بگیرید.";
+      if (customerMessage) {
+        try {
+          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method:"POST",headers:{"content-type":"application/json"},
+            body:JSON.stringify({chat_id:updatedOrder.customer_telegram_id,text:`سفارش #${updatedOrder.order_number}\n${customerMessage}`}),
+          });
+        } catch (notifyError) { console.error("customer order notification failed", String(notifyError)); }
+      }
+    }
     return json({ ok: true, result: data });
   }
 
