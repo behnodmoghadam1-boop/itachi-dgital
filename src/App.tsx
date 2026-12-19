@@ -112,7 +112,7 @@ export default function App() {
     return sum + (line.product.metadata?.price_on_request ? 0 : dynamic * line.quantity);
   }, 0);
 
-  async function submitGiftPhoto(product: Product) {
+  async function submitGiftPhoto() {
     const initData = window.Telegram?.WebApp?.initData;
     if (!initData) { setNotice(t.openTelegram); return; }
     const style = window.prompt("توضیح سبک یا مدل گیفت دلخواه (اختیاری)") ?? "";
@@ -142,7 +142,7 @@ export default function App() {
   }
 
   function addProduct(product: Product) {
-    if (product.metadata?.requires_customer_image) { void submitGiftPhoto(product); return; }
+    if (product.metadata?.requires_customer_image) { void submitGiftPhoto(); return; }
     const configuration: Record<string, unknown> = {};
     if (product.metadata?.unit === "GB" && product.metadata?.price_per_gb_toman) {
       const volume = Number(window.prompt(t.volume, String(product.metadata?.volume_gb ?? 5)));
