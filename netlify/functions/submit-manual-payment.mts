@@ -55,7 +55,7 @@ export default async (req: Request) => {
     .select("id,order_number,customer_telegram_id,payment_method,payment_status")
     .eq("id", body.orderId).eq("customer_telegram_id", user.id).maybeSingle();
   if (orderError || !order) return json({ error: "Order not found for this Telegram account." }, 404);
-  if (order.payment_method !== "telegram_stars" && order.payment_method !== method) {
+  if (order.payment_method !== method) {
     return json({ error: "This payment method does not match the order." }, 409);
   }
   if (!["pending", "submitted"].includes(order.payment_status)) {
