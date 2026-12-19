@@ -48,6 +48,7 @@ export default function App() {
   const [loadError, setLoadError] = useState("");
   const [lang, setLang] = useState("fa");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [checkoutKey, setCheckoutKey] = useState(() => crypto.randomUUID());
   const [cartOpen, setCartOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -158,6 +159,7 @@ export default function App() {
       if (!name || name.trim().length < 2 || name.trim().length > 50) return;
       configuration.config_name = name.trim();
     }
+    setCheckoutKey(crypto.randomUUID());
     setCart((old) => {
       const found = old.find((line) => line.product.id === product.id && JSON.stringify(line.configuration) === JSON.stringify(configuration));
       return found ? old.map((line) => line === found ? { ...line, quantity: line.quantity + 1 } : line) : [...old, { product, quantity: 1, configuration }];
@@ -165,6 +167,7 @@ export default function App() {
     setNotice(""); setCartOpen(true);
   }
   function changeQuantity(index: number, delta: number) {
+    setCheckoutKey(crypto.randomUUID());
     setCart((old) => old.map((line, i) => i === index ? { ...line, quantity: Math.max(1, line.quantity + delta) } : line));
   }
   async function previewGiftImage(giftId: string) {
@@ -206,14 +209,14 @@ export default function App() {
       const response = await fetch("/.netlify/functions/create-checkout-order", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          initData, idempotencyKey: crypto.randomUUID(),
+          initData, idempotencyKey: checkoutKey,
           items: cart.map((line) => ({ product_id: line.product.id, quantity: line.quantity, configuration: line.configuration })),
           customerNote: "",
         }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error ?? t.error);
-      setCart([]); setCartOpen(false);
+      setCart([]); setCheckoutKey(crypto.randomUUID()); setCartOpen(false);
       setNotice(`${t.success} شماره سفارش: ${result.order?.order_number ?? "—"}`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : t.error);
@@ -278,7 +281,7 @@ export default function App() {
     {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")}><X size={15}/></button></div>}
     <aside><Bot size={23}/><div><b>پشتیبانی واقعی، تا لحظه تحویل</b><small>{t.manual}</small></div></aside><small className="foot">© ITACHI DGITAL · BUILT FOR EVERYWHERE</small>
     {cartOpen && <div className="cart-backdrop" onClick={() => setCartOpen(false)}><section className="cart-panel" onClick={(e) => e.stopPropagation()}><div className="cart-heading"><h3><ShoppingCart size={18}/>{t.cart}</h3><button onClick={() => setCartOpen(false)}><X size={18}/></button></div>
-      {!cart.length ? <div className="empty">{t.empty}</div> : <div className="cart-lines">{cart.map((line,index) => <div className="cart-line" key={`${line.product.id}-${index}`}><div className="cart-line-title"><b>{line.product.title?.[lang] ?? line.product.title?.en ?? line.product.title?.fa ?? line.product.slug}</b><small>{line.configuration.config_name ? String(line.configuration.config_name) : ""}{line.configuration.volume_gb ? ` · ${line.configuration.volume_gb} GB` : ""}</small></div><div className="cart-controls"><button onClick={() => changeQuantity(index,-1)}><Minus size={13}/></button><span>{line.quantity}</span><button onClick={() => changeQuantity(index,1)}><Plus size={13}/></button><button className="remove" onClick={() => setCart((old) => old.filter((_,i) => i !== index))}><Trash2 size={14}/></button></div></div>)}</div>}
+      {!cart.length ? <div className="empty">{t.empty}</div> : <div className="cart-lines">{cart.map((line,index) => <div className="cart-line" key={`${line.product.id}-${index}`}><div className="cart-line-title"><b>{line.product.title?.[lang] ?? line.product.title?.en ?? line.product.title?.fa ?? line.product.slug}</b><small>{line.configuration.config_name ? String(line.configuration.config_name) : ""}{line.configuration.volume_gb ? ` · ${line.configuration.volume_gb} GB` : ""}</small></div><div className="cart-controls"><button onClick={() => changeQuantity(index,-1)}><Minus size={13}/></button><span>{line.quantity}</span><button onClick={() => changeQuantity(index,1)}><Plus size={13}/></button><button className="remove" onClick={() => { setCheckoutKey(crypto.randomUUID()); setCart((old) => old.filter((_,i) => i !== index)); }}><Trash2 size={14}/></button></div></div>)}</div>}
       <div className="cart-footer"><div><span>{t.total}</span><b>{money(total,lang)}</b></div><small>اقلام دارای قیمت استعلامی پس از بررسی مدیر قیمت‌گذاری می‌شوند.</small><button className="checkout" disabled={!cart.length || submitting} onClick={submitOrder}>{submitting ? <LoaderCircle size={16}/> : <Send size={16}/>} {submitting ? t.submit : t.checkout}</button><small>ثبت درخواست به معنی پرداخت نیست. روش پرداخت پس از بررسی سفارش اعلام می‌شود.</small></div>
     </section></div>}
   </main>;
