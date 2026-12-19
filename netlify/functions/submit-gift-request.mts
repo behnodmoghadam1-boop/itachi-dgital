@@ -40,8 +40,9 @@ export default async (req: Request) => {
   for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
   const db=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
   const since = new Date(Date.now() - 24*60*60*1000).toISOString();
-  const { count: recentRequests } = await db.from("gift_requests").select("id",{count:"exact",head:true})
+  const { count: recentRequests, error: rateLimitError } = await db.from("gift_requests").select("id",{count:"exact",head:true})
     .eq("customer_telegram_id",user.id).gte("created_at",since);
+  if (rateLimitError) return json({error:"Could not verify image-request limit."},503);
   if ((recentRequests ?? 0) >= 5) return json({error:"Daily image-request limit reached. Please try again tomorrow."},429);
 
   const isJpeg = bytes[0]===0xff && bytes[1]===0xd8 && bytes[2]===0xff;
