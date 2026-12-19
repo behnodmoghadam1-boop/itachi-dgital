@@ -41,7 +41,7 @@ export default async (req: Request) => {
   const db=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
   const bucket="gift-uploads";
   const {error: bucketError}=await db.storage.createBucket(bucket,{public:false,fileSizeLimit:"5MB",allowedMimeTypes:["image/jpeg","image/png","image/webp"]});
-  if(bucketError && !/already exists|duplicate/i.test(bucketError.message)) return json({error:"Private image storage could not be initialized."},500);
+  if(bucketError && !/already exists|duplicate|resource already exists/i.test(bucketError.message)) return json({error:"Private image storage could not be initialized."},500);
   const path=`${user.id}/${crypto.randomUUID()}.${extension}`;
   const {error: uploadError}=await db.storage.from(bucket).upload(path,bytes,{contentType:mime,upsert:false});
   if(uploadError) return json({error:"Image upload failed."},500);
