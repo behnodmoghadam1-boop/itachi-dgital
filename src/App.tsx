@@ -109,3 +109,5 @@ export default function App() {
     <aside><Bot size={23}/><div><b>پشتیبانی واقعی، تا لحظه تحویل</b><small>سفارش‌ها پس از بررسی مدیر آماده و تحویل می‌شوند.</small></div></aside><small className="foot">© ITACHI DGITAL · BUILT FOR EVERYWHERE</small>
   </main>;
 }
+
+// Storefront data remains managed in Supabase.
