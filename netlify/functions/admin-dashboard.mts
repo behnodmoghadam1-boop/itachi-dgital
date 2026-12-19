@@ -84,6 +84,28 @@ export default async (req: Request) => {
     return json({ ok: true, result: data });
   }
 
+  if (body.action === "gift_image") {
+    if (!uuid(body.giftId)) return json({ error: "Invalid gift request ID." }, 400);
+    const { data: gift, error } = await db.from("gift_requests").select("source_image_path").eq("id", body.giftId).single();
+    if (error || !gift?.source_image_path) return json({ error: "Gift image not found." }, 404);
+    const { data: signed, error: signError } = await db.storage.from("gift-uploads").createSignedUrl(gift.source_image_path, 300);
+    if (signError || !signed?.signedUrl) return json({ error: "Could not create a temporary image link." }, 500);
+    return json({ ok: true, url: signed.signedUrl });
+  }
+
+  if (body.action === "update_gift") {
+    if (!uuid(body.giftId) || !["pending","in_progress","completed","rejected"].includes(body.status)) return json({ error: "Invalid gift request update." }, 400);
+    const { data, error } = await db.from("gift_requests").update({
+      status: body.status, admin_note: typeof body.adminNote === "string" ? body.adminNote.slice(0,500) : null,
+    }).eq("id", body.giftId).select("id,status").single();
+    if (error) return json({ error: "Could not update gift request." }, 422);
+    await db.from("admin_audit_logs").insert({
+      telegram_user_id:user.id, action:"gift_request_updated", entity_type:"gift_request", entity_id:body.giftId,
+      details:{status:body.status},
+    });
+    return json({ok:true,gift:data});
+  }
+
   if (body.action === "group_toggle") {
     if (!uuid(body.groupId) || typeof body.enabled !== "boolean") return json({ error: "Invalid group update." }, 400);
     const { data, error } = await db.from("group_campaigns").update({ is_enabled: body.enabled })
