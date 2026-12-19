@@ -1,8 +1,9 @@
+import { createClient } from "@supabase/supabase-js";
 type TelegramUser = { id: number; username?: string; first_name?: string };
 type TelegramMessage = {
   message_id: number;
   text?: string;
-  chat: { id: number; type: string };
+  chat: { id: number; type: string; title?: string };
   from?: TelegramUser;
 };
 type TelegramUpdate = { update_id: number; message?: TelegramMessage };
@@ -116,14 +117,50 @@ export default async (req: Request) => {
 
   const update = body as unknown as TelegramUpdate;
   const message = update.message;
-  if (!message?.from || !message.chat || message.chat.type !== "private" || !message.text) {
-    return Response.json({ ok: true });
-  }
+  if (!message?.from || !message.chat || !message.text) return Response.json({ ok: true });
 
   const user = message.from;
   const chatId = message.chat.id;
   const text = message.text.trim();
   const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
+
+  if (message.chat.type === "group" || message.chat.type === "supergroup") {
+    if (command === "/campaign_on" || command === "/campaign_off") {
+      const member = await telegram("getChatMember", { chat_id: chatId, user_id: user.id }) as { result?: { status?: string } };
+      if (!["administrator", "creator"].includes(member.result?.status ?? "")) {
+        await reply(chatId, "فقط مدیران گروه می‌توانند عضویت در کمپین‌های اطلاع‌رسانی را فعال یا غیرفعال کنند.");
+        return Response.json({ ok: true });
+      }
+      const supabaseUrl = env("SUPABASE_URL");
+      const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+      if (!supabaseUrl || !serviceKey) {
+        await reply(chatId, "تنظیمات سرور کامل نیست؛ ثبت رضایت گروه انجام نشد.");
+        return Response.json({ ok: true });
+      }
+      const db = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+      const { data: existing } = await db.from("group_campaigns").select("id").eq("chat_id", chatId).maybeSingle();
+      const enabled = command === "/campaign_on";
+      const values = {
+        chat_id: chatId, chat_title: message.chat.title ?? null,
+        approved_by_telegram_id: user.id, consent_at: new Date().toISOString(),
+        is_enabled: enabled, daily_limit: 1,
+        quiet_hours: { start: "22:00", end: "08:00", timezone: "UTC" },
+      };
+      const result = existing?.id
+        ? await db.from("group_campaigns").update({ ...values, is_enabled: enabled }).eq("id", existing.id)
+        : await db.from("group_campaigns").insert(values);
+      if (result.error) {
+        await reply(chatId, "ثبت تنظیمات کمپین انجام نشد. لطفاً بعداً دوباره تلاش کنید.");
+      } else if (enabled) {
+        await reply(chatId, "رضایت مدیر گروه ثبت شد. گروه برای پیام‌های اطلاع‌رسانی محدود فعال شد. برای لغو، /campaign_off را بفرستید.");
+      } else {
+        await reply(chatId, "ارسال کمپین برای این گروه غیرفعال شد.");
+      }
+      return Response.json({ ok: true });
+    }
+    return Response.json({ ok: true });
+  }
+  if (message.chat.type !== "private") return Response.json({ ok: true });
 
   if (command === "/id") {
     await reply(chatId, `شناسه عددی تلگرام شما: ${user.id}`);
