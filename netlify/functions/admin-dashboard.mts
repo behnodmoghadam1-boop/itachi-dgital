@@ -84,6 +84,18 @@ export default async (req: Request) => {
     return json({ ok: true, result: data });
   }
 
+  if (body.action === "group_toggle") {
+    if (!uuid(body.groupId) || typeof body.enabled !== "boolean") return json({ error: "Invalid group update." }, 400);
+    const { data, error } = await db.from("group_campaigns").update({ is_enabled: body.enabled })
+      .eq("id", body.groupId).select("id,chat_id,is_enabled").single();
+    if (error) return json({ error: "Could not update group consent status." }, 422);
+    await db.from("admin_audit_logs").insert({
+      telegram_user_id: user.id, action: "group_campaign_status_changed", entity_type: "group", entity_id: String(data.chat_id),
+      details: { enabled: body.enabled },
+    });
+    return json({ ok: true, group: data });
+  }
+
   if (body.action === "broadcast") {
     const message = typeof body.message === "string" ? body.message.trim() : "";
     if (message.length < 2 || message.length > 1000) return json({ error: "Message must contain 2 to 1000 characters." }, 400);
