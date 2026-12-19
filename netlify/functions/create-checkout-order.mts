@@ -148,5 +148,25 @@ export default async (req: Request) => {
     console.error("checkout order creation failed", { code: error.code, message: error.message });
     return json({ error: "Could not create the order. Please review your cart and try again." }, 422);
   }
+  const ownerIds = (Netlify.env.get("TELEGRAM_ADMIN_IDS") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+  if (ownerIds.length) {
+    const order = data as { order_number?: number; amount_irr?: number; quote_required?: boolean };
+    const amount = order.quote_required ? "نیازمند استعلام قیمت" : `${Math.round(Number(order.amount_irr ?? 0) / 10).toLocaleString("fa-IR")} تومان`;
+    const message = `🛍 درخواست سفارش جدید ITACHI DGITAL
+شماره سفارش: #${order.order_number ?? "—"}
+مبلغ ثبت‌شده: ${amount}
+وضعیت: در انتظار بررسی مدیر
+پرداخت انجام نشده است.`;
+    await Promise.all(ownerIds.map(async (chatId) => {
+      try {
+        await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, text: message }),
+        });
+      } catch (notifyError) {
+        console.error("owner notification failed", { chatId, error: String(notifyError) });
+      }
+    }));
+  }
   return json({ ok: true, order: data });
 };
