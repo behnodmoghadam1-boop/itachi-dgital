@@ -7,6 +7,17 @@ const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const db = url && key ? createClient(url, key) : null;
 
+const categoryImages: Record<string, string> = {
+  internet: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=900&auto=format&fit=crop&q=85",
+  "telegram-services": "https://images.unsplash.com/photo-1614680376573-df3480f0c6ff?w=900&auto=format&fit=crop&q=85",
+  "premium-stars": "https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=900&auto=format&fit=crop&q=85",
+  "gifts-nft": "https://images.unsplash.com/photo-1642104704074-907c0698cbd9?w=900&auto=format&fit=crop&q=85",
+  "virtual-numbers": "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=900&auto=format&fit=crop&q=85",
+  "instagram-services": "https://images.unsplash.com/photo-1611162617474-5b21e879e113?w=900&auto=format&fit=crop&q=85",
+  crypto: "https://images.unsplash.com/photo-1639762681485-074b7f938ba0?w=900&auto=format&fit=crop&q=85",
+  "custom-services": "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=900&auto=format&fit=crop&q=85",
+};
+
 const categoryIcons: Record<string, typeof Wifi> = {
   internet: Wifi,
   "telegram-services": MessageCircle,
@@ -101,10 +112,10 @@ export default function App() {
     <div className="welcome"><div><small>{user?.first_name ? "خوش اومدی، " + user.first_name : "خوش اومدی"}</small><h2>چی لازم داری؟</h2></div><span className="secure"><ShieldCheck size={14}/> SAFE STORE</span></div>
     <label className="search"><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="جست‌وجوی محصول و خدمات..."/></label>
     <section><div className="section-title"><div><small>DISCOVER</small><h3>دسته‌بندی خدمات</h3></div><button onClick={() => setCategory("all")}>همه</button></div><div className="categories">
-      {categories.map((item) => { const Icon = categoryIcons[item.slug] ?? Sparkles; const translation = item.translations?.[lang] ?? item.translations?.fa; const title = translated(translation, "title", item.slug); const description = translated(translation, "description", ""); return <button key={item.id} className={category === item.slug ? "active" : ""} onClick={() => setCategory(item.slug)}><span><Icon size={20}/></span><div><b>{title}</b><small>{description}</small></div><i>‹</i></button>; })}
+      {categories.map((item) => { const Icon = categoryIcons[item.slug] ?? Sparkles; const translation = item.translations?.[lang] ?? item.translations?.fa; const title = translated(translation, "title", item.slug); const description = translated(translation, "description", ""); return <button key={item.id} className={category === item.slug ? "active" : ""} style={{ backgroundImage: `linear-gradient(90deg,rgba(10,12,24,.96),rgba(10,12,24,.72)),url("${categoryImages[item.slug]}")` }} onClick={() => { setCategory(item.slug); document.querySelector(".products")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span><Icon size={20}/></span><div><b>{title}</b><small>{description}</small></div><i>‹</i></button>; })}
     </div></section>
-    <section className="products"><div className="section-title"><div><small>HANDPICKED FOR YOU</small><h3>محصولات و خدمات</h3></div><span>{visible.length.toString().padStart(2, "0")} ITEMS</span></div>
-      {busy ? <div className="empty"><LoaderCircle size={22}/>در حال دریافت فروشگاه…</div> : loadError ? <div className="empty"><AlertCircle size={22}/><b>{loadError}</b></div> : visible.length ? <div className="product-grid">{visible.map((product) => <article key={product.id}>{product.image_url ? <img src={product.image_url} alt="" loading="lazy"/> : <div className="placeholder"><Sparkles/></div>}<div><small>{product.product_type.toUpperCase()}</small><b>{product.title?.[lang] ?? product.title?.fa ?? product.slug}</b><strong>{new Intl.NumberFormat(lang === "fa" ? "fa-IR" : lang).format(Math.round(Number(product.price_irr) / 10))} تومان</strong></div></article>)}</div> : <div className="empty"><Sparkles size={23}/><b>فعلاً محصولی برای نمایش ثبت نشده است.</b><small>محصولات پس از ثبت و تأیید مدیر نمایش داده می‌شوند.</small></div>}
+    <section className="products"><div className="section-title"><div><small>{category === "all" ? "HANDPICKED FOR YOU" : "SELECTED CATEGORY"}</small><h3>{category === "all" ? "محصولات و خدمات" : translated(categories.find((item) => item.slug === category)?.translations?.[lang] ?? categories.find((item) => item.slug === category)?.translations?.fa, "title", "محصولات و خدمات")}</h3></div><span>{visible.length.toString().padStart(2, "0")} ITEMS</span></div>
+      {busy ? <div className="empty"><LoaderCircle size={22}/>در حال دریافت فروشگاه…</div> : loadError ? <div className="empty"><AlertCircle size={22}/><b>{loadError}</b></div> : visible.length ? <div className="product-grid">{visible.map((product) => <article key={product.id}>{product.image_url ? <img src={product.image_url} alt="" loading="lazy"/> : <div className="placeholder"><Sparkles/></div>}<div><small>{product.product_type.toUpperCase()}</small><b>{product.title?.[lang] ?? product.title?.fa ?? product.slug}</b><strong>{new Intl.NumberFormat(lang === "fa" ? "fa-IR" : lang).format(Math.round(Number(product.price_irr) / 10))} تومان</strong></div></article>)}</div> : <div className="empty"><Sparkles size={23}/><b>{category === "all" ? "فعلاً محصولی برای نمایش ثبت نشده است." : "به‌زودی محصولات این دسته اضافه می‌شوند."}</b><small>{category === "all" ? "محصولات پس از ثبت و تأیید مدیر نمایش داده می‌شوند." : "این دسته انتخاب شد؛ به‌محض ثبت محصول، همین‌جا نمایش داده می‌شود."}</small>{category !== "all" && <button className="back-all" onClick={() => setCategory("all")}>نمایش همه محصولات</button>}</div>}
     </section>
     <aside><Bot size={23}/><div><b>پشتیبانی واقعی، تا لحظه تحویل</b><small>سفارش‌ها پس از بررسی مدیر آماده و تحویل می‌شوند.</small></div></aside><small className="foot">© ITACHI DGITAL · BUILT FOR EVERYWHERE</small>
   </main>;
