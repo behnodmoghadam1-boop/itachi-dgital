@@ -22,8 +22,44 @@ async function telegram(method: string, payload: Record<string, unknown>) {
   return result;
 }
 
-async function reply(chatId: number, text: string) {
-  return telegram("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true });
+async function reply(chatId: number, text: string, replyMarkup?: Record<string, unknown>) {
+  return telegram("sendMessage", {
+    chat_id: chatId, text, disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+}
+
+const requiredChannels = [
+  { username: "@ishowShopX", url: "https://t.me/ishowShopX" },
+  { username: "@TrustishowShop", url: "https://t.me/TrustishowShop" },
+  { username: "@itachi_channell", url: "https://t.me/itachi_channell" },
+];
+
+async function checkRequiredMembership(userId: number) {
+  const missing: typeof requiredChannels = [];
+  for (const channel of requiredChannels) {
+    try {
+      const result = await telegram("getChatMember", { chat_id: channel.username, user_id: userId }) as {
+        result?: { status?: string };
+      };
+      const status = result.result?.status;
+      if (!status || !["member", "administrator", "creator"].includes(status)) missing.push(channel);
+    } catch {
+      // Fail closed: without bot membership-check permissions, do not mark the user verified.
+      missing.push(channel);
+    }
+  }
+  return missing;
+}
+
+function storeKeyboard() {
+  const url = env("TELEGRAM_WEBAPP_URL");
+  return url ? { inline_keyboard: [[{ text: "🛍 ورود به فروشگاه ITACHI", web_app: { url } }]] } : undefined;
+}
+
+function adminKeyboard() {
+  const url = env("TELEGRAM_WEBAPP_URL");
+  return url ? { inline_keyboard: [[{ text: "پنل مدیریت", web_app: { url: url + (url.includes("?") ? "&" : "?") + "admin=1" } }]] } : undefined;
 }
 
 function isAdmin(userId: number) {
@@ -90,14 +126,39 @@ export default async (req: Request) => {
   const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (command === "/start" || command === "/id") {
+    const missing = await checkRequiredMembership(user.id);
+    if (missing.length) {
+      const buttons = missing.map((channel) => [{ text: "عضویت در " + channel.username, url: channel.url }]);
+      buttons.push([{ text: "بررسی عضویت /verify", callback_data: "verify_unavailable_use_command" }]);
+      await reply(chatId,
+        `سلام ${user.first_name ?? ""} 🌐
+برای استفاده از فروشگاه، ابتدا عضو کانال‌های زیر شو و سپس دستور /verify را بفرست:
+
+شناسه عددی تلگرام شما: ${user.id}`,
+        { inline_keyboard: buttons.filter((_, index) => index < missing.length) }
+      );
+      return Response.json({ ok: true });
+    }
     await reply(chatId,
       `سلام ${user.first_name ?? ""} 🌐
 به ربات ITACHI DIGITAL خوش آمدی.
 
 شناسه عددی تلگرام شما: ${user.id}
+برای شروع خرید از دکمه فروشگاه استفاده کن.
 
-برای امنیت، این شناسه فقط برای شناسایی حساب است؛ اطلاعات حساس یا رمز عبور ارسال نکنید.`
+برای امنیت، اطلاعات حساس یا رمز عبور ارسال نکنید.`,
+      storeKeyboard()
     );
+    return Response.json({ ok: true });
+  }
+
+  if (command === "/verify") {
+    const missing = await checkRequiredMembership(user.id);
+    if (missing.length) {
+      await reply(chatId, "هنوز عضویت همه کانال‌های الزامی تأیید نشده است. پس از عضویت دوباره /verify را بفرستید.");
+    } else {
+      await reply(chatId, "عضویت شما تأیید شد. حالا می‌توانید وارد فروشگاه شوید.", storeKeyboard());
+    }
     return Response.json({ ok: true });
   }
 
@@ -117,6 +178,12 @@ export default async (req: Request) => {
 برای فعال‌شدن دسترسی مدیران دیگر، شناسه عددی هر مدیر باید در متغیر محرمانه TELEGRAM_ADMIN_IDS در Netlify ثبت شود.
 مدیریت سفارش‌ها، پرداخت‌ها و محصولات هنوز به پنل مدیریتی و اتصال دیتابیس نیاز دارد.`
     );
+    return Response.json({ ok: true });
+  }
+
+  if (command === "/orders") {
+    if (!isAdmin(user.id)) await reply(chatId, "دسترسی ندارید.");
+    else await reply(chatId, "برای مدیریت سفارش‌ها و قیمت‌ها، پنل امن را باز کنید.", adminKeyboard());
     return Response.json({ ok: true });
   }
 
