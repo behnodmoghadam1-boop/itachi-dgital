@@ -39,6 +39,17 @@ export default async (req: Request) => {
   const bytes=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
   const db=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
+  const since = new Date(Date.now() - 24*60*60*1000).toISOString();
+  const { count: recentRequests } = await db.from("gift_requests").select("id",{count:"exact",head:true})
+    .eq("customer_telegram_id",user.id).gte("created_at",since);
+  if ((recentRequests ?? 0) >= 5) return json({error:"Daily image-request limit reached. Please try again tomorrow."},429);
+
+  const isJpeg = bytes[0]===0xff && bytes[1]===0xd8 && bytes[2]===0xff;
+  const isPng = bytes[0]===0x89 && bytes[1]===0x50 && bytes[2]===0x4e && bytes[3]===0x47;
+  const isWebp = binary.slice(0,4)==="RIFF" && binary.slice(8,12)==="WEBP";
+  if (!(mime==="image/jpeg"&&isJpeg) && !(mime==="image/png"&&isPng) && !(mime==="image/webp"&&isWebp)) {
+    return json({error:"Image file content does not match its declared type."},400);
+  }
   const bucket="gift-uploads";
   const {error: bucketError}=await db.storage.createBucket(bucket,{public:false,fileSizeLimit:"4MB",allowedMimeTypes:["image/jpeg","image/png","image/webp"]});
   if(bucketError && !/already exists|duplicate|resource already exists/i.test(bucketError.message)) return json({error:"Private image storage could not be initialized."},500);
