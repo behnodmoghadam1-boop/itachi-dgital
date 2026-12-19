@@ -121,7 +121,7 @@ export default function App() {
     picker.onchange = async () => {
       const file = picker.files?.[0];
       if (!file) return;
-      if (file.size > 5 * 1024 * 1024) { setNotice("حجم تصویر نباید بیشتر از ۵ مگابایت باشد."); return; }
+      if (file.size > 4 * 1024 * 1024) { setNotice("حجم تصویر نباید بیشتر از ۴ مگابایت باشد."); return; }
       if (!["image/jpeg","image/png","image/webp"].includes(file.type)) { setNotice("فقط تصویر JPG، PNG یا WEBP مجاز است."); return; }
       setSubmitting(true); setNotice("");
       try {
