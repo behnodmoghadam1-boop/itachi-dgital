@@ -205,22 +205,27 @@ export default async (req: Request) => {
 
       const midnight = new Date(now); midnight.setUTCHours(0,0,0,0);
       const { count } = await db.from("admin_audit_logs").select("id", { count: "exact", head: true })
-        .eq("action", "group_campaign_sent").eq("entity_id", String(group.chat_id)).gte("created_at", midnight.toISOString());
+        .eq("action", "group_campaign_attempted").eq("entity_id", String(group.chat_id)).gte("created_at", midnight.toISOString());
       if ((count ?? 0) >= cap) { results.push({ chat_id: group.chat_id, status: "daily_limit_reached" }); continue; }
 
+      const { data: auditEntry, error: auditError } = await db.from("admin_audit_logs").insert({
+        telegram_user_id: user.id, action: "group_campaign_attempted", entity_type: "group", entity_id: String(group.chat_id),
+        details: { chat_title: group.chat_title, message_length: message.length, status: "attempted" },
+      }).select("id").single();
+      if (auditError || !auditEntry) { results.push({ chat_id: group.chat_id, status: "audit_failed_no_send" }); continue; }
       try {
         const sent = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ chat_id: group.chat_id, text: message, disable_web_page_preview: true }),
         });
         const sentBody = await sent.json() as { ok?: boolean };
-        if (!sent.ok || !sentBody.ok) { results.push({ chat_id: group.chat_id, status: "telegram_rejected" }); continue; }
-        await db.from("admin_audit_logs").insert({
-          telegram_user_id: user.id, action: "group_campaign_sent", entity_type: "group", entity_id: String(group.chat_id),
-          details: { chat_title: group.chat_title, message_length: message.length },
-        });
-        results.push({ chat_id: group.chat_id, status: "sent" });
-      } catch { results.push({ chat_id: group.chat_id, status: "send_failed" }); }
+        const status = sent.ok && sentBody.ok ? "sent" : "telegram_rejected";
+        await db.from("admin_audit_logs").update({ details: { chat_title: group.chat_title, message_length: message.length, status } }).eq("id", auditEntry.id);
+        results.push({ chat_id: group.chat_id, status });
+      } catch {
+        await db.from("admin_audit_logs").update({ details: { chat_title: group.chat_title, message_length: message.length, status: "send_failed" } }).eq("id", auditEntry.id);
+        results.push({ chat_id: group.chat_id, status: "send_failed" });
+      }
     }
     return json({ ok: true, results });
   }
