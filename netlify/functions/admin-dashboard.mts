@@ -60,13 +60,15 @@ export default async (req: Request) => {
   if (adminError) return json({ error: "Could not initialize administrator profile." }, 500);
 
   if (body.action === "list") {
-    const [orders, products, settings] = await Promise.all([
+    const [orders, products, settings, groups, gifts] = await Promise.all([
       db.from("orders").select("id,order_number,customer_telegram_id,customer_username,customer_name,amount_irr,payment_method,payment_status,fulfillment_status,customer_note,admin_note,created_at,crypto_network,crypto_tx_hash,receipt_storage_path,order_items(product_snapshot,quantity,unit_price_irr,configuration)").order("created_at", { ascending: false }).limit(100),
       db.from("products").select("id,slug,title,price_irr,is_active,metadata").order("sort_order"),
       db.from("store_settings").select("key,value"),
+      db.from("group_campaigns").select("id,chat_id,chat_title,approved_by_telegram_id,consent_at,is_enabled,quiet_hours,daily_limit").order("created_at", { ascending: false }),
+      db.from("gift_requests").select("id,customer_telegram_id,source_image_path,requested_style,status,admin_note,created_at").order("created_at", { ascending: false }).limit(100),
     ]);
-    if (orders.error || products.error || settings.error) return json({ error: "Could not load admin data." }, 500);
-    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data });
+    if (orders.error || products.error || settings.error || groups.error || gifts.error) return json({ error: "Could not load admin data." }, 500);
+    return json({ ok: true, role, orders: orders.data, products: products.data, settings: settings.data, groups: groups.data, gifts: gifts.data });
   }
 
   if (body.action === "update_order") {
@@ -80,6 +82,55 @@ export default async (req: Request) => {
     });
     if (error) return json({ error: "Order update rejected by database permissions or validation." }, 422);
     return json({ ok: true, result: data });
+  }
+
+  if (body.action === "broadcast") {
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (message.length < 2 || message.length > 1000) return json({ error: "Message must contain 2 to 1000 characters." }, 400);
+    const { data: groups, error: groupError } = await db.from("group_campaigns")
+      .select("id,chat_id,chat_title,daily_limit,quiet_hours")
+      .eq("is_enabled", true).limit(200);
+    if (groupError) return json({ error: "Could not load opted-in groups." }, 500);
+
+    const now = new Date();
+    const results: Array<{ chat_id: number; status: string }> = [];
+    for (const group of groups ?? []) {
+      const cap = Math.max(0, Math.min(5, Number(group.daily_limit ?? 1)));
+      if (cap === 0) { results.push({ chat_id: group.chat_id, status: "disabled_by_daily_limit" }); continue; }
+
+      const quiet = (group.quiet_hours && typeof group.quiet_hours === "object") ? group.quiet_hours as Record<string,string> : {};
+      const timezone = quiet.timezone || "UTC";
+      const start = quiet.start || "22:00";
+      const end = quiet.end || "08:00";
+      let localTime = "";
+      try {
+        localTime = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+      } catch { localTime = now.toISOString().slice(11,16); }
+      const minutes = (value: string) => { const [h,m] = value.split(":").map(Number); return h*60+m; };
+      const current = minutes(localTime), from = minutes(start), to = minutes(end);
+      const inQuiet = from > to ? current >= from || current < to : current >= from && current < to;
+      if (inQuiet) { results.push({ chat_id: group.chat_id, status: "quiet_hours" }); continue; }
+
+      const midnight = new Date(now); midnight.setUTCHours(0,0,0,0);
+      const { count } = await db.from("admin_audit_logs").select("id", { count: "exact", head: true })
+        .eq("action", "group_campaign_sent").eq("entity_id", String(group.chat_id)).gte("created_at", midnight.toISOString());
+      if ((count ?? 0) >= cap) { results.push({ chat_id: group.chat_id, status: "daily_limit_reached" }); continue; }
+
+      try {
+        const sent = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: group.chat_id, text: message, disable_web_page_preview: true }),
+        });
+        const sentBody = await sent.json() as { ok?: boolean };
+        if (!sent.ok || !sentBody.ok) { results.push({ chat_id: group.chat_id, status: "telegram_rejected" }); continue; }
+        await db.from("admin_audit_logs").insert({
+          telegram_user_id: user.id, action: "group_campaign_sent", entity_type: "group", entity_id: String(group.chat_id),
+          details: { chat_title: group.chat_title, message_length: message.length },
+        });
+        results.push({ chat_id: group.chat_id, status: "sent" });
+      } catch { results.push({ chat_id: group.chat_id, status: "send_failed" }); }
+    }
+    return json({ ok: true, results });
   }
 
   if (body.action === "set_price") {
