@@ -112,7 +112,37 @@ export default function App() {
     return sum + (line.product.metadata?.price_on_request ? 0 : dynamic * line.quantity);
   }, 0);
 
+  async function submitGiftPhoto(product: Product) {
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData) { setNotice(t.openTelegram); return; }
+    const style = window.prompt("توضیح سبک یا مدل گیفت دلخواه (اختیاری)") ?? "";
+    const picker = document.createElement("input");
+    picker.type = "file"; picker.accept = "image/jpeg,image/png,image/webp";
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) { setNotice("حجم تصویر نباید بیشتر از ۵ مگابایت باشد."); return; }
+      if (!["image/jpeg","image/png","image/webp"].includes(file.type)) { setNotice("فقط تصویر JPG، PNG یا WEBP مجاز است."); return; }
+      setSubmitting(true); setNotice("");
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (let i=0; i<bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        const response = await fetch("/.netlify/functions/submit-gift-request", {
+          method:"POST", headers:{"content-type":"application/json"},
+          body:JSON.stringify({initData,contentType:file.type,base64:btoa(binary),requestedStyle:style}),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error ?? t.error);
+        setNotice(`درخواست ساخت GIF ثبت شد. کد پیگیری: ${result.requestId}`);
+      } catch (error) { setNotice(error instanceof Error ? error.message : t.error); }
+      finally { setSubmitting(false); }
+    };
+    picker.click();
+  }
+
   function addProduct(product: Product) {
+    if (product.metadata?.requires_customer_image) { void submitGiftPhoto(product); return; }
     const configuration: Record<string, unknown> = {};
     if (product.metadata?.unit === "GB" && product.metadata?.price_per_gb_toman) {
       const volume = Number(window.prompt(t.volume, String(product.metadata?.volume_gb ?? 5)));
