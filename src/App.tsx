@@ -51,6 +51,10 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [adminData, setAdminData] = useState<any>(null);
+  const [adminError, setAdminError] = useState("");
+  const [adminBusy, setAdminBusy] = useState(false);
+  const adminMode = new URLSearchParams(window.location.search).get("admin") === "1";
   const t = words[lang] ?? words.fa;
 
   useEffect(() => {
@@ -77,6 +81,22 @@ export default function App() {
     }
     void load(); return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    if (!adminMode) return;
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData) { setAdminError("پنل مدیریت فقط از داخل مینی‌اپ تلگرام قابل دسترسی است."); return; }
+    setAdminBusy(true);
+    fetch("/.netlify/functions/admin-dashboard", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "list", initData }),
+    }).then(async (r) => {
+      const data = await r.json();
+      if (!r.ok || !data.ok) throw new Error(data.error ?? "دسترسی مدیر تأیید نشد.");
+      setAdminData(data); setAdminError("");
+    }).catch((e) => setAdminError(e instanceof Error ? e.message : "خطا در بارگذاری پنل"))
+      .finally(() => setAdminBusy(false));
+  }, [adminMode]);
 
   const visible = useMemo(() => items.filter((p) => {
     const selected = category === "all" || categories.some((c) => c.slug === category && c.id === p.category_id);
@@ -116,6 +136,24 @@ export default function App() {
   function changeQuantity(index: number, delta: number) {
     setCart((old) => old.map((line, i) => i === index ? { ...line, quantity: Math.max(1, line.quantity + delta) } : line));
   }
+  async function adminAction(payload: Record<string, unknown>) {
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData) return;
+    const response = await fetch("/.netlify/functions/admin-dashboard", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...payload, initData }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error ?? "عملیات مدیر ناموفق بود.");
+    const refreshed = await fetch("/.netlify/functions/admin-dashboard", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "list", initData }),
+    });
+    const data = await refreshed.json();
+    if (refreshed.ok && data.ok) setAdminData(data);
+    setNotice("تغییرات با موفقیت ثبت شد.");
+  }
+
   async function submitOrder() {
     const initData = window.Telegram?.WebApp?.initData;
     if (!initData) { setNotice(t.openTelegram); return; }
@@ -154,6 +192,29 @@ export default function App() {
         return <article key={product.id}>{product.image_url ? <img src={product.image_url} alt="" loading="lazy"/> : <div className="placeholder"><Sparkles/></div>}<div><small>{product.product_type.toUpperCase()}</small><b>{title}</b><small className="product-description">{product.description?.[lang] ?? product.description?.fa ?? ""}</small><strong>{quote ? t.quote : money(product.price_irr,lang)}</strong><button className="add-cart" onClick={() => addProduct(product)}><Plus size={14}/>{t.add}</button></div></article>;
       })}</div> : <div className="empty"><Sparkles size={23}/><b>به‌زودی محصولات این دسته اضافه می‌شوند.</b></div>}
     </section>
+    {adminMode && <section className="admin-panel">
+      <div className="section-title"><div><small>OWNER CONSOLE</small><h3>پنل مدیریت سفارش‌ها</h3></div><button onClick={() => adminAction({ action: "list" }).catch((e) => setAdminError(e.message))}>بروزرسانی</button></div>
+      {adminBusy && <div className="empty"><LoaderCircle/>در حال بارگذاری پنل…</div>}
+      {adminError && <div className="empty"><AlertCircle/>{adminError}</div>}
+      {adminData && <>
+        <div className="admin-stats"><span>نقش: {adminData.role}</span><span>سفارش‌ها: {adminData.orders?.length ?? 0}</span><span>محصولات: {adminData.products?.length ?? 0}</span></div>
+        <div className="admin-orders">{(adminData.orders ?? []).map((order: any) => <article key={order.id} className="admin-order">
+          <div><b>سفارش #{order.order_number}</b><small>{order.customer_name ?? order.customer_username ?? order.customer_telegram_id} · {new Date(order.created_at).toLocaleString("fa-IR")}</small></div>
+          <p>{(order.order_items ?? []).map((line: any) => `${line.product_snapshot?.title?.fa ?? line.product_snapshot?.slug ?? "محصول"} × ${line.quantity}`).join("، ")}</p>
+          <small>مبلغ: {money(order.amount_irr, "fa")} · پرداخت: {order.payment_status} · تحویل: {order.fulfillment_status}</small>
+          {order.crypto_tx_hash && <small>TX: {order.crypto_network} · {order.crypto_tx_hash}</small>}
+          {order.receipt_storage_path && <small>رسید: {order.receipt_storage_path}</small>}
+          <div className="admin-actions">
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"verified" }).catch((e)=>setAdminError(e.message))}>تأیید پرداخت</button>
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, paymentStatus:"rejected" }).catch((e)=>setAdminError(e.message))}>رد پرداخت</button>
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"processing" }).catch((e)=>setAdminError(e.message))}>در حال آماده‌سازی</button>
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"ready" }).catch((e)=>setAdminError(e.message))}>آماده تحویل</button>
+            <button onClick={() => adminAction({ action:"update_order", orderId:order.id, fulfillmentStatus:"delivered" }).catch((e)=>setAdminError(e.message))}>تحویل شد</button>
+          </div>
+        </article>)}</div>
+        <h3>قیمت‌گذاری محصولات</h3><div className="admin-products">{(adminData.products ?? []).map((product: any) => <div key={product.id}><span>{product.title?.fa ?? product.slug}</span><button onClick={() => { const toman = Number(window.prompt("قیمت جدید به تومان", String(Math.round(product.price_irr/10)))); if (Number.isSafeInteger(toman) && toman >= 0) adminAction({ action:"set_price", productId:product.id, priceIrr:toman*10, priceOnRequest:false }).catch((e)=>setAdminError(e.message)); }}>تغییر قیمت</button><button onClick={() => adminAction({ action:"set_price", productId:product.id, priceIrr:0, priceOnRequest:true }).catch((e)=>setAdminError(e.message))}>استعلام قیمت</button></div>)}</div>
+      </>}
+    </section>}
     {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")}><X size={15}/></button></div>}
     <aside><Bot size={23}/><div><b>پشتیبانی واقعی، تا لحظه تحویل</b><small>{t.manual}</small></div></aside><small className="foot">© ITACHI DGITAL · BUILT FOR EVERYWHERE</small>
     {cartOpen && <div className="cart-backdrop" onClick={() => setCartOpen(false)}><section className="cart-panel" onClick={(e) => e.stopPropagation()}><div className="cart-heading"><h3><ShoppingCart size={18}/>{t.cart}</h3><button onClick={() => setCartOpen(false)}><X size={18}/></button></div>
