@@ -55,7 +55,72 @@ async function checkRequiredMembership(userId: number) {
 
 function storeKeyboard() {
   const url = env("TELEGRAM_WEBAPP_URL");
-  return url ? { inline_keyboard: [[{ text: "🛍 ورود به فروشگاه ITACHI", web_app: { url } }]] } : undefined;
+  return {
+    keyboard: [
+      ...(url ? [[{ text: "🛍 ورود به فروشگاه ITACHI", web_app: { url } }]] : []),
+      [{ text: "💳 کارت‌به‌کارت" }, { text: "💎 پرداخت با TON" }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+    input_field_placeholder: "فروشگاه یا روش پرداخت را انتخاب کنید",
+  };
+}
+
+async function sendPaymentInstructions(chatId: number, method: "card_to_card" | "crypto_wallet") {
+  const supabaseUrl = env("SUPABASE_URL");
+  const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceKey) {
+    await reply(chatId, "در حال حاضر دریافت اطلاعات پرداخت ممکن نیست. لطفاً با پشتیبانی تماس بگیرید.", storeKeyboard());
+    return;
+  }
+  const db = createClient(supabaseUrl, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  const { data, error } = await db.from("store_settings").select("value").eq("key", "checkout_payment_methods").maybeSingle();
+  if (error || !data?.value) {
+    await reply(chatId, "اطلاعات روش پرداخت در دسترس نیست. لطفاً بعداً دوباره تلاش کنید.", storeKeyboard());
+    return;
+  }
+  const setting = data.value[method] as Record<string, unknown> | undefined;
+  if (!setting || setting.enabled !== true) {
+    await reply(chatId, "این روش پرداخت موقتاً غیرفعال است.", storeKeyboard());
+    return;
+  }
+  if (method === "card_to_card") {
+    const card = typeof setting.card_number === "string" ? setting.card_number : "";
+    const holder = typeof setting.account_holder === "string" ? setting.account_holder : "";
+    if (!/^\\d{16}$/.test(card) || !holder) {
+      await reply(chatId, "اطلاعات کارت‌به‌کارت هنوز کامل تنظیم نشده است. با پشتیبانی تماس بگیرید.", storeKeyboard());
+      return;
+    }
+    await reply(chatId,
+      `💳 اطلاعات پرداخت کارت‌به‌کارت
+
+شماره کارت:
+${card}
+
+به نام:
+${holder}
+
+پس از واریز، تصویر رسید و شماره سفارش را برای پشتیبانی ارسال کنید. پرداخت پس از بررسی مدیر تأیید می‌شود؛ ارسال رسید به معنی تأیید پرداخت نیست.`,
+      storeKeyboard()
+    );
+    return;
+  }
+  const networks = Array.isArray(setting.supported_networks) ? setting.supported_networks : [];
+  const address = typeof setting.address === "string" ? setting.address : "";
+  if (!networks.includes("TON") || !address.startsWith("UQ") && !address.startsWith("EQ")) {
+    await reply(chatId, "آدرس کیف پول TON هنوز معتبر یا کامل تنظیم نشده است. با پشتیبانی تماس بگیرید.", storeKeyboard());
+    return;
+  }
+  await reply(chatId,
+    `💎 پرداخت با TON
+
+شبکه: TON
+آدرس کیف پول:
+${address}
+
+فقط روی شبکه TON انتقال دهید. پس از پرداخت، هش تراکنش (TxID) و شماره سفارش را برای پشتیبانی ارسال کنید. تراکنش پس از بررسی مدیر تأیید می‌شود.`,
+    storeKeyboard()
+  );
 }
 
 function adminKeyboard() {
@@ -172,6 +237,16 @@ export default async (req: Request) => {
     return Response.json({ ok: true });
   }
   if (message.chat.type !== "private") return Response.json({ ok: true });
+
+  if (text === "💳 کارت‌به‌کارت" || command === "/card") {
+    await sendPaymentInstructions(chatId, "card_to_card");
+    return Response.json({ ok: true });
+  }
+
+  if (text === "💎 پرداخت با TON" || command === "/ton") {
+    await sendPaymentInstructions(chatId, "crypto_wallet");
+    return Response.json({ ok: true });
+  }
 
   if (command === "/id") {
     await reply(chatId, `شناسه عددی تلگرام شما: ${user.id}`);
