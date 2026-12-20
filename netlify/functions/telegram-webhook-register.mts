@@ -9,9 +9,16 @@ export default {
 
     const token = Netlify.env.get("TELEGRAM_BOT_TOKEN")?.trim();
     const secret = Netlify.env.get("TELEGRAM_WEBHOOK_SECRET")?.trim();
-    const siteUrl = event.site.url?.replace(/\/$/, "");
+    const rawSiteUrl = event.site.url?.trim();
+    let siteUrl: string | undefined;
+    try {
+      siteUrl = rawSiteUrl ? new URL(rawSiteUrl).origin.replace(/^http:/, "https:") : undefined;
+    } catch {
+      siteUrl = undefined;
+    }
+
     if (!token || !secret || !siteUrl) {
-      console.error("Telegram webhook registration skipped: required production configuration is missing.");
+      console.error("Telegram webhook registration skipped: required production configuration is missing or invalid.");
       return;
     }
 
