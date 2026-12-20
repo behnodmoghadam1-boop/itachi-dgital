@@ -910,6 +910,23 @@ async function handlePrivateMessage(message: TelegramMessage) {
     else await reply(chatId, "سلام مالک ITACHI DIGITAL 👑\nهویت شما تأیید شد.", keyboard);
     return;
   }
+  if (command === "/reply") {
+    if (!isAdmin(user.id)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+    const parts = text.split(/\\s+/);
+    const targetId = Number(parts[1]);
+    const responseText = parts.slice(2).join(" ").trim();
+    if (!Number.isSafeInteger(targetId) || targetId <= 0 || responseText.length < 2) {
+      await reply(chatId, "فرمت پاسخ: /reply telegram_user_id متن پاسخ", mainKeyboard());
+      return;
+    }
+    try {
+      await reply(targetId, "📩 پیام پشتیبانی ITACHI DGITAL:\\n\\n" + responseText, mainKeyboard());
+      await reply(chatId, "✅ پاسخ برای کاربر ارسال شد.", mainKeyboard());
+    } catch {
+      await reply(chatId, "ارسال پیام ممکن نشد؛ کاربر باید ابتدا ربات را Start کرده باشد.", mainKeyboard());
+    }
+    return;
+  }
   if (command === "/status") {
     await reply(chatId, isAdmin(user.id) ? "وب‌هوک فعال است. فاکتور Stars فقط برای محصولاتی که مبلغ XTR دارند صادر می‌شود." : "دسترسی ندارید.", mainKeyboard());
     return;
