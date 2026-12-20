@@ -368,6 +368,8 @@ async function checkout(chatId: number, user: TelegramUser) {
     starsTotal += unitStars * item.quantity;
   }
 
+  if (starsTotal > 2000000000) starsReady = false;
+
   const idempotencyKey = crypto.randomUUID();
   const rpcItems = validItems.map((item) => ({
     product_id: item.product_id, quantity: item.quantity, configuration: item.configuration ?? {},
