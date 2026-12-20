@@ -613,6 +613,34 @@ async function submitSupport(chatId: number, user: TelegramUser, message: string
 
 async function handlePendingText(chatId: number, user: TelegramUser, text: string, session: CartSession) {
   const pending = session.pending_action ?? {};
+  if (pending.type === "manual_payment") {
+    const orderId = String(pending.order_id ?? "");
+    const method = String(pending.method ?? "");
+    if (method === "crypto") {
+      const hash = text.trim();
+      if (!/^[A-Za-z0-9_-]{32,128}$/.test(hash)) {
+        await reply(chatId, "هش تراکنش TON معتبر به نظر نمی‌رسد. هش کامل تراکنش را بفرست؛ برای لغو /cancel را ارسال کن.", mainKeyboard());
+        return true;
+      }
+      const { data: order, error } = await getDb().from("orders").select("id,order_number,payment_status,payment_method,customer_telegram_id").eq("id", orderId).maybeSingle();
+      if (error || !order || order.customer_telegram_id !== user.id || order.payment_method !== "crypto" || order.payment_status !== "pending") {
+        session.pending_action = {}; await saveSession(session);
+        await reply(chatId, "سفارش پرداخت TON پیدا نشد یا دیگر در انتظار پرداخت نیست. با پشتیبانی تماس بگیر.", mainKeyboard());
+        return true;
+      }
+      const { error: updateError } = await getDb().from("orders").update({
+        payment_status: "submitted", crypto_network: "TON", crypto_tx_hash: hash,
+        payment_reference: "ton:" + hash, updated_at: new Date().toISOString(),
+      }).eq("id", order.id).eq("payment_status", "pending");
+      if (updateError) throw updateError;
+      session.pending_action = {}; await saveSession(session);
+      await notifyManualPaymentAdmins(order, user, "crypto", "هش تراکنش: " + hash);
+      await reply(chatId, "✅ هش تراکنش سفارش #" + order.order_number + " ثبت شد و برای بررسی مدیر ارسال شد. تا تأیید مدیر، سفارش در حالت انتظار می‌ماند.", mainKeyboard());
+      return true;
+    }
+    await reply(chatId, "برای این سفارش کارت‌به‌کارت، لطفاً تصویر واضح رسید بانکی را به‌صورت عکس ارسال کن.", mainKeyboard());
+    return true;
+  }
   if (pending.type === "search") {
     session.pending_action = {};
     await saveSession(session);
@@ -695,6 +723,21 @@ async function handleCallback(query: TelegramCallback) {
   const userId = query.from.id;
   const data = query.data;
   if (data === "noop") { await answerCallback(query.id); return; }
+  if (data.startsWith("payapprove:") || data.startsWith("payreject:")) {
+    await answerCallback(query.id);
+    const approve = data.startsWith("payapprove:");
+    await reviewManualPayment(chatId, userId, data.slice(data.indexOf(":") + 1), approve);
+    return;
+  }
+  if (data.startsWith("paymethod:")) {
+    await answerCallback(query.id);
+    const method = data.slice("paymethod:".length) as PayMethod;
+    if (!["telegram_stars", "bank_transfer", "crypto"].includes(method)) {
+      await reply(chatId, "روش پرداخت معتبر نیست.", mainKeyboard()); return;
+    }
+    await completeCheckout(chatId, query.from, method);
+    return;
+  }
   if (data === "terms_accept") {
     const session = await getSession(userId, chatId);
     session.terms_accepted_at = new Date().toISOString();
@@ -1043,6 +1086,36 @@ async function handlePrivateMessage(message: TelegramMessage) {
   if (message.successful_payment) { await handleSuccessfulPayment(message); return; }
   if (message.photo?.length) {
     const session = await getSession(user.id, chatId);
+    if (session.pending_action?.type === "manual_payment") {
+      const pending = session.pending_action;
+      const orderId = String(pending.order_id ?? "");
+      const { data: order, error } = await getDb().from("orders").select("id,order_number,payment_status,payment_method,customer_telegram_id").eq("id", orderId).maybeSingle();
+      if (error || !order || order.customer_telegram_id !== user.id || order.payment_method !== "bank_transfer" || order.payment_status !== "pending") {
+        session.pending_action = {}; await saveSession(session);
+        await reply(chatId, "سفارش کارت‌به‌کارت پیدا نشد یا دیگر در انتظار رسید نیست.", mainKeyboard());
+        return;
+      }
+      const photo = message.photo[message.photo.length - 1];
+      const { error: updateError } = await getDb().from("orders").update({
+        payment_status: "submitted", payment_reference: "telegram_photo:" + photo.file_id,
+        updated_at: new Date().toISOString(),
+      }).eq("id", order.id).eq("payment_status", "pending");
+      if (updateError) throw updateError;
+      session.pending_action = {}; await saveSession(session);
+      const admins = env("TELEGRAM_ADMIN_IDS").split(",").map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+      for (const adminId of admins) {
+        try {
+          await telegram("sendPhoto", { chat_id: adminId, photo: photo.file_id,
+            caption: "🧾 رسید کارت‌به‌کارت سفارش #" + order.order_number + "\\nکاربر: " + user.id + (user.username ? " @" + user.username : ""),
+            reply_markup: { inline_keyboard: [[
+              { text: "✅ تأیید پرداخت", callback_data: "payapprove:" + order.id },
+              { text: "❌ رد پرداخت", callback_data: "payreject:" + order.id },
+            ]] } });
+        } catch { /* order remains submitted for admin review */ }
+      }
+      await reply(chatId, "✅ رسید سفارش #" + order.order_number + " دریافت شد و برای بررسی مدیر ارسال شد. پس از تأیید، سفارش وارد صف انجام می‌شود.", mainKeyboard());
+      return;
+    }
     if (session.pending_action?.type !== "gift_image") {
       await reply(chatId, "برای ارسال عکس، ابتدا محصولی را انتخاب کن که به تصویر نیاز دارد.", mainKeyboard());
       return;
@@ -1087,6 +1160,23 @@ async function handlePrivateMessage(message: TelegramMessage) {
     return;
   }
 
+  if (command === "/paymethods") { await showPaymentRoutingHelp(chatId, user.id); return; }
+  if (command === "/setpaydefault") { await adminSetPaymentRule(chatId, user.id, text, "default"); return; }
+  if (command === "/setpaycategory") { await adminSetPaymentRule(chatId, user.id, text, "category"); return; }
+  if (command === "/setpayproduct") { await adminSetPaymentRule(chatId, user.id, text, "product"); return; }
+  if (command === "/approve" || command === "/reject") {
+    const orderNumber = Number(text.trim().split(/\\s+/)[1]);
+    if (!isAdmin(user.id) || !Number.isInteger(orderNumber) || orderNumber < 1) { await reply(chatId, "فرمت: /approve order_number یا /reject order_number", mainKeyboard()); return; }
+    const { data: order } = await getDb().from("orders").select("id").eq("order_number", orderNumber).maybeSingle();
+    if (!order) { await reply(chatId, "سفارش پیدا نشد.", mainKeyboard()); return; }
+    await reviewManualPayment(chatId, user.id, order.id, command === "/approve");
+    return;
+  }
+  if (command === "/cancel") {
+    const session = await getSession(user.id, chatId);
+    session.pending_action = {}; await saveSession(session);
+    await reply(chatId, "عملیات فعلی لغو شد.", mainKeyboard()); return;
+  }
   if (command === "/setstars") { await adminSetStars(chatId, user.id, text, false); return; }
   if (command === "/setstarsgb") { await adminSetStars(chatId, user.id, text, true); return; }
   if (command === "/starsprices") { await showStarsPrices(chatId, user.id); return; }
@@ -1133,9 +1223,8 @@ async function handlePrivateMessage(message: TelegramMessage) {
     await reply(chatId, "مدیریت سفارش‌ها از پنل امن انجام می‌شود.", adminKeyboard());
     return;
   }
-  if (command === "/card" || command === "/ton" || text === "💳 کارت‌به‌کارت" || text === "💎 پرداخت با TON") {
-    await reply(chatId, "برای فروش خدمات دیجیتال داخل تلگرام، قوانین تلگرام فقط پرداخت با Telegram Stars (XTR) را مجاز می‌داند. از فاکتور Stars داخل ربات استفاده کن.", mainKeyboard());
-    return;
+  if (command === "/card" || command === "/ton") {
+    await reply(chatId, "روش پرداخت را هنگام تسویه‌حساب سبد خرید انتخاب کن.", mainKeyboard()); return;
   }
 
   const session = await getSession(user.id, chatId);
