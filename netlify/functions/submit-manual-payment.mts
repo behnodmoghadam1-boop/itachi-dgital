@@ -90,8 +90,9 @@ export default async (req: Request) => {
     if (bucketError && !/already exists|duplicate|resource already exists/i.test(bucketError.message)) {
       return json({ error: "Private receipt storage could not be initialized." }, 500);
     }
-    receiptPath = `${user.id}/${crypto.randomUUID()}.${ext}`;
-    const { error: uploadError } = await db.storage.from(bucket).upload(receiptPath, bytes, { contentType: mime, upsert: false });
+    const uploadedPath = `${user.id}/${crypto.randomUUID()}.${ext}`;
+    receiptPath = uploadedPath;
+    const { error: uploadError } = await db.storage.from(bucket).upload(uploadedPath, bytes, { contentType: mime, upsert: false });
     if (uploadError) return json({ error: "Receipt upload failed." }, 500);
   } else {
     network = String(body.network ?? "").toUpperCase();
