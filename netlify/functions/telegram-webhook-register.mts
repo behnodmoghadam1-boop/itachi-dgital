@@ -21,7 +21,7 @@ export default {
       body: JSON.stringify({
         url: `${siteUrl}/.netlify/functions/telegram-webhook`,
         secret_token: secret,
-        allowed_updates: ["message"],
+        allowed_updates: ["message", "callback_query", "pre_checkout_query"],
         drop_pending_updates: false,
       }),
     });
