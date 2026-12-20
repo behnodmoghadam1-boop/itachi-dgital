@@ -32,6 +32,7 @@ The public storefront also needs the existing build-time variables `VITE_SUPABAS
 - The storefront supports browsing, cart creation, configuration names, server-priced per-GB order requests, and private image submissions for custom GIF/gift requests.
 - The owner console includes order review, price updates, virtual-number stock records, group consent controls, gift-request review, basic order metrics, and recent audit history.
 - Group admins can explicitly opt a group in with /campaign_on and opt out with /campaign_off. Broadcasts use a daily cap (maximum 5, default 1), quiet hours, and audit records.
+- The Telegram chat keyboard includes card-to-card and TON information buttons. They display the configured payment instructions only; they do not collect receipts, confirm transfers, or mark orders as paid. Payment verification remains a manual admin action.
 - Creating an order does **not** mean that it has been paid. The owner receives a Telegram notification when `TELEGRAM_ADMIN_IDS` is configured.
 - Manual bank-transfer/crypto submissions are not exposed in the customer UI yet; the database RPC records submissions but a private receipt-upload workflow and payment verification UI are still required.
 - Zibal is not live until a merchant account and server-side credentials/callback URL are configured and tested.
