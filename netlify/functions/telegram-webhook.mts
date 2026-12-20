@@ -943,7 +943,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
         const products = await loadProducts();
         await showProductList(chatId, products.filter((product) => product.category_id === category.id), "🎁 گیفت و NFT", 0, category.id, session.locale);
       } else await showCategories(chatId, user.id);
-    } else await showCategories(chatId);
+    } else await showCategories(chatId, user.id);
     return;
   }
   if (text === "🛒 سبد خرید") { await showCart(chatId, user.id); return; }
