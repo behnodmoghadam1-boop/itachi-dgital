@@ -812,6 +812,44 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
   }
 }
 
+async function adminRefund(chatId: number, userId: number, orderNumber: number) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  if (!Number.isInteger(orderNumber) || orderNumber <= 0) {
+    await reply(chatId, "فرمت: /refund order_number", mainKeyboard());
+    return;
+  }
+  const { data: order, error } = await getDb().from("orders")
+    .select("id,order_number,customer_telegram_id,payment_method,payment_status,payment_reference,fulfillment_status")
+    .eq("order_number", orderNumber).maybeSingle();
+  if (error || !order || order.payment_method !== "telegram_stars" || order.payment_status !== "verified" || !order.payment_reference) {
+    await reply(chatId, "سفارش پرداخت‌شده با Telegram Stars برای بازپرداخت پیدا نشد.", mainKeyboard());
+    return;
+  }
+  try {
+    await telegram("refundStarPayment", {
+      user_id: order.customer_telegram_id,
+      telegram_payment_charge_id: order.payment_reference,
+    });
+  } catch (error) {
+    await reply(chatId, "درخواست بازپرداخت از تلگرام انجام نشد: " + String(error).slice(0, 220), mainKeyboard());
+    return;
+  }
+  const nextFulfilment = order.fulfillment_status === "delivered" ? "delivered" : "cancelled";
+  const { error: updateError } = await getDb().from("orders").update({
+    payment_status: "refunded", fulfillment_status: nextFulfilment, updated_at: new Date().toISOString(),
+  }).eq("id", order.id).eq("payment_status", "verified");
+  if (updateError) {
+    await reply(chatId, "تلگرام بازپرداخت را پذیرفت، اما به‌روزرسانی وضعیت دیتابیس ناموفق بود. سفارش #" + orderNumber + " را دستی بررسی کنید.", mainKeyboard());
+    return;
+  }
+  await getDb().from("payment_events").insert({
+    order_id: order.id, provider: "telegram_stars", provider_event_id: order.payment_reference,
+    status: "refunded", payload: { order_number: orderNumber, refunded_by_telegram_id: userId },
+  });
+  await reply(order.customer_telegram_id, "بازپرداخت سفارش #" + orderNumber + " از طریق Telegram Stars انجام شد.", mainKeyboard());
+  await reply(chatId, "✅ بازپرداخت سفارش #" + orderNumber + " انجام شد.", mainKeyboard());
+}
+
 async function showStarsPrices(chatId: number, userId: number) {
   if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
   const products = await loadProducts();
@@ -897,6 +935,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
   if (command === "/setstarsgb") { await adminSetStars(chatId, user.id, text, true); return; }
   if (command === "/starsprices") { await showStarsPrices(chatId, user.id); return; }
   if (command === "/invoice") { await adminSendInvoice(chatId, user.id, Number(text.trim().split(/\s+/)[1])); return; }
+  if (command === "/refund") { await adminRefund(chatId, user.id, Number(text.trim().split(/\s+/)[1])); return; }
   if (command === "/terms") { await showTerms(chatId, user.id); return; }
   if (command === "/help") { await showHelp(chatId); return; }
   if (command === "/support" || command === "/paysupport") {
