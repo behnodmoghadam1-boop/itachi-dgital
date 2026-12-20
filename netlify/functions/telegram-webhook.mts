@@ -345,7 +345,7 @@ const methodAliases: Record<string, PayMethod> = {
   ton: "crypto", crypto: "crypto", crypto_wallet: "crypto",
 };
 function parsePayMethods(raw: string): PayMethod[] {
-  return [...new Set(raw.split(/[,+]/).map((part) => methodAliases[part.trim().toLowerCase()]).filter(Boolean))];
+  return [...new Set(raw.split(/[,+]/).map((part) => methodAliases[part.trim().toLowerCase()]).filter((method): method is PayMethod => Boolean(method)))];
 }
 async function loadPaymentConfig() {
   const { data, error } = await getDb().from("store_settings").select("key,value")
@@ -375,7 +375,7 @@ async function allowedMethodsForProducts(products: Product[]): Promise<PayMethod
   const sets = products.map((product) => {
     const meta = product.metadata ?? {};
     // These Telegram-native digital product types must use Stars inside Telegram.
-    if (meta.telegram_stars_only === true || ["stars", "premium", "nft", "gift"].includes(product.product_type)) {
+    if (meta.telegram_stars_only === true || !["physical", "offline_service"].includes(product.product_type)) {
       return ["telegram_stars"] as string[];
     }
     const configured = Array.isArray(meta.payment_methods) ? meta.payment_methods as string[]
@@ -390,7 +390,7 @@ async function adminSetPaymentRule(chatId: number, userId: number, text: string,
   if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
   const parts = text.trim().split(/\\s+/);
   const target = parts[1];
-  const methods = parsePayMethods(parts[2] ?? "");
+  const methods = parsePayMethods(scope === "default" ? (parts[1] ?? "") : (parts[2] ?? ""));
   if ((scope !== "default" && !target) || !methods.length) {
     await reply(chatId, "روش‌ها: card,ton,stars\n/setpaydefault card,ton,stars\n/setpaycategory category-slug card,ton\n/setpayproduct product-slug stars", mainKeyboard());
     return;
@@ -414,7 +414,7 @@ async function adminSetPaymentRule(chatId: number, userId: number, text: string,
   }
   await savePaymentRouting(next);
   await reply(chatId, "✅ تنظیم روش پرداخت ذخیره شد.\nمحدوده: " + (scope === "default" ? "پیش‌فرض فروشگاه" : target) +
-    "\nروش‌ها: " + methods.join(", ") + "\n\nمحصولات دیجیتال تلگرامیِ Stars-only همچنان فقط با Stars پرداخت می‌شوند.", mainKeyboard());
+    "\nروش‌ها: " + methods.join(", ") + "\n\nمحصولات و خدمات دیجیتال داخل تلگرام فقط با Stars قابل پرداخت‌اند؛ روش دستی برای کالای فیزیکی یا خدمت حضوری/آفلاین است.", mainKeyboard());
 }
 async function showPaymentRoutingHelp(chatId: number, userId: number) {
   if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
@@ -494,6 +494,8 @@ async function completeCheckout(chatId: number, user: TelegramUser, method: PayM
     await reply(chatId, "محصولات سبد دیگر فعال نیستند. لطفاً سبد را دوباره بررسی کن.", mainKeyboard());
     return;
   }
+  const allowedNow = await allowedMethodsForProducts(validItems.map((item) => productMap.get(item.product_id)!));
+  if (!allowedNow.includes(method)) { await reply(chatId, "این روش برای همه محصولات سبد مجاز نیست. سبد را دوباره بررسی کن.", mainKeyboard()); return; }
 
   let starsTotal = 0;
   let starsReady = true;
