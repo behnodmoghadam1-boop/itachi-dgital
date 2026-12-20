@@ -396,6 +396,11 @@ async function checkout(chatId: number, user: TelegramUser) {
     "\n\nوضعیت سفارش را از «سفارش‌های من» پیگیری کن.",
     mainKeyboard()
   );
+  if (!starsReady || result.quote_required) {
+    const slugs = validItems.map((item) => productMap.get(item.product_id)?.slug ?? item.product_id).join(", ");
+    await notifyAdmins("سفارش #" + result.order_number + " برای صدور فاکتور Stars نیاز به تنظیم قیمت دارد. محصولات: " + slugs +
+      "\nبرای تنظیم قیمت از /setstars یا /setstarsgb و سپس /invoice " + result.order_number + " استفاده کنید.");
+  }
 }
 
 async function submitSupport(chatId: number, user: TelegramUser, message: string, requestType: "support" | "payment" | "refund") {
@@ -667,7 +672,7 @@ async function notifyAdmins(message: string) {
 
 async function adminSetStars(chatId: number, userId: number, text: string, perGb = false) {
   if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
-  const parts = text.trim().split(/\\s+/);
+  const parts = text.trim().split(/\s+/);
   const slug = parts[1];
   const stars = Number(parts[2]);
   const tomanPrice = Number(parts[3] ?? 0);
@@ -681,6 +686,7 @@ async function adminSetStars(chatId: number, userId: number, text: string, perGb
     .select("id,slug,price_irr,metadata").eq("slug", slug).maybeSingle();
   if (error || !product) { await reply(chatId, "محصول پیدا نشد: " + slug, mainKeyboard()); return; }
   const metadata = (product.metadata ?? {}) as Record<string, unknown>;
+  const wasQuote = metadata.price_on_request === true || Number(product.price_irr) <= 0;
   if (perGb) {
     if (metadata.unit !== "GB") { await reply(chatId, "این محصول قیمت‌گذاری بر اساس GB ندارد.", mainKeyboard()); return; }
     metadata.telegram_stars_per_gb = stars;
@@ -695,7 +701,7 @@ async function adminSetStars(chatId: number, userId: number, text: string, perGb
     }
   }
   const update: Record<string, unknown> = { metadata, updated_at: new Date().toISOString() };
-  if (!perGb && (metadata.price_on_request === false) && Number(product.price_irr) <= 0) update.price_irr = tomanPrice * 10;
+  if (!perGb && wasQuote && Number.isInteger(tomanPrice) && tomanPrice > 0) update.price_irr = tomanPrice * 10;
   const { error: updateError } = await getDb().from("products").update(update).eq("id", product.id);
   if (updateError) { await reply(chatId, "ثبت قیمت Stars انجام نشد.", mainKeyboard()); return; }
   await getDb().from("admin_audit_logs").insert({
@@ -720,13 +726,14 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
     return;
   }
   const { data: items, error: itemError } = await getDb().from("order_items")
-    .select("quantity,configuration,products(slug,title,metadata)")
+    .select("quantity,configuration,products(slug,title,metadata,price_irr)")
     .eq("order_id", order.id);
   if (itemError || !items?.length) { await reply(chatId, "اقلام سفارش پیدا نشدند.", mainKeyboard()); return; }
   let total = 0;
+  let totalIrr = 0;
   let title = "سفارش ITACHI";
   for (const item of items) {
-    const product = item.products as unknown as { slug: string; title: Record<string, string>; metadata: Record<string, unknown> } | null;
+    const product = item.products as unknown as { slug: string; title: Record<string, string>; metadata: Record<string, unknown>; price_irr: number } | null;
     if (!product) { await reply(chatId, "اطلاعات محصول سفارش کامل نیست.", mainKeyboard()); return; }
     const meta = product.metadata ?? {};
     if (meta.price_on_request === true) { await reply(chatId, "ابتدا قیمت تومانی محصول " + product.slug + " را از حالت استعلام خارج و سپس مبلغ Stars را ثبت کن.", mainKeyboard()); return; }
@@ -740,10 +747,13 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
       return;
     }
     total += unitStars * Number(item.quantity);
+    const configForPrice = item.configuration as Record<string, unknown>;
+    const unitIrr = meta.unit === "GB" ? Math.round(Number(meta.price_per_gb_toman ?? 0) * Number(configForPrice?.volume_gb ?? 0) * 10) : Number(product.price_irr);
+    totalIrr += unitIrr * Number(item.quantity);
     title = product.title?.fa ?? product.slug;
   }
   const { error: updateError } = await getDb().from("orders")
-    .update({ payment_reference: "xtr:" + total })
+    .update({ payment_reference: "xtr:" + total, amount_irr: totalIrr })
     .eq("id", order.id).eq("payment_status", "pending");
   if (updateError) { await reply(chatId, "ثبت مبلغ فاکتور انجام نشد.", mainKeyboard()); return; }
   const payload = "itachi:" + order.id + ":" + order.customer_telegram_id;
@@ -785,7 +795,7 @@ async function showPaymentInfo(chatId: number) {
 }
 async function showHelp(chatId: number) {
   await reply(chatId,
-    "ℹ️ راهنمای فروشگاه ITACHI DGITAL\n\n🛍 خرید محصولات: مشاهده دسته‌بندی‌ها و جزئیات\n🛒 سبد خرید: افزودن، حذف و تغییر تعداد\n📦 سفارش‌های من: مشاهده وضعیت سفارش‌ها\n🔎 جستجوی محصول: جستجو در عنوان و توضیحات\n💎 پرداخت: فاکتور امن Telegram Stars برای محصولات دارای قیمت XTR\n🆘 پشتیبانی: ثبت درخواست مستقیم برای مدیران\n📜 قوانین خرید: شرایط سفارش و پرداخت\n\nبرای شروع /start و برای راهنمایی /help را بفرست.",
+    "ℹ️ راهنمای فروشگاه ITACHI DGITAL\n\n🛍 خرید محصولات: مشاهده دسته‌بندی‌ها و جزئیات\n🛒 سبد خرید: افزودن، حذف و تغییر تعداد\n📦 سفارش‌های من: مشاهده وضعیت سفارش‌ها\n🔎 جستجوی محصول: جستجو در عنوان و توضیحات\n💎 پرداخت: فاکتور امن Telegram Stars برای محصولات دارای قیمت XTR\n🆘 پشتیبانی: ثبت درخواست مستقیم برای مدیران\n📜 قوانین خرید: شرایط سفارش و پرداخت\nمدیران: /starsprices ، /setstars ، /invoice\n\nبرای شروع /start و برای راهنمایی /help را بفرست.",
     mainKeyboard()
   );
 }
@@ -821,7 +831,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
   if (command === "/setstars") { await adminSetStars(chatId, user.id, text, false); return; }
   if (command === "/setstarsgb") { await adminSetStars(chatId, user.id, text, true); return; }
   if (command === "/starsprices") { await showStarsPrices(chatId, user.id); return; }
-  if (command === "/invoice") { await adminSendInvoice(chatId, user.id, Number(text.trim().split(/\\s+/)[1])); return; }
+  if (command === "/invoice") { await adminSendInvoice(chatId, user.id, Number(text.trim().split(/\s+/)[1])); return; }
   if (command === "/terms") { await showTerms(chatId, user.id); return; }
   if (command === "/help") { await showHelp(chatId); return; }
   if (command === "/support" || command === "/paysupport") {
