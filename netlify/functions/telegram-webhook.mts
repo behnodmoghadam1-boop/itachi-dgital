@@ -388,7 +388,7 @@ async function allowedMethodsForProducts(products: Product[]): Promise<PayMethod
 }
 async function adminSetPaymentRule(chatId: number, userId: number, text: string, scope: "default" | "category" | "product") {
   if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
-  const parts = text.trim().split(/\\s+/);
+  const parts = text.trim().split(/\s+/);
   const target = parts[1];
   const methods = parsePayMethods(scope === "default" ? (parts[1] ?? "") : (parts[2] ?? ""));
   if ((scope !== "default" && !target) || !methods.length) {
@@ -569,8 +569,8 @@ async function completeCheckout(chatId: number, user: TelegramUser, method: PayM
     const orderRow = await getDb().from("orders").select("amount_irr").eq("id", result.order_id).single();
     const amount = toman(Number(orderRow.data?.amount_irr ?? 0));
     const instructions = method === "bank_transfer"
-      ? "💳 پرداخت کارت‌به‌کارت سفارش #" + result.order_number + "\\nمبلغ: " + amount + " تومان\\nشماره کارت: " + String(paymentInfo.card_number ?? "برای دریافت اطلاعات کارت با پشتیبانی تماس بگیرید") + "\\nبه نام: " + String(paymentInfo.account_holder ?? "") + "\\n\\nپس از واریز، تصویر رسید را همین‌جا ارسال کن."
-      : "💎 پرداخت با شبکه TON برای سفارش #" + result.order_number + "\\nمبلغ سفارش: " + amount + " تومان\\nآدرس کیف پول: " + String(paymentInfo.address ?? "برای دریافت آدرس با پشتیبانی تماس بگیرید") + "\\nشبکه: TON فقط\\n\\nپس از انتقال، هش تراکنش (Transaction Hash) را همین‌جا بفرست.";
+      ? "💳 پرداخت کارت‌به‌کارت سفارش #" + result.order_number + "\nمبلغ: " + amount + " تومان\nشماره کارت: " + String(paymentInfo.card_number ?? "برای دریافت اطلاعات کارت با پشتیبانی تماس بگیرید") + "\nبه نام: " + String(paymentInfo.account_holder ?? "") + "\n\nپس از واریز، تصویر رسید را همین‌جا ارسال کن."
+      : "💎 پرداخت با شبکه TON برای سفارش #" + result.order_number + "\nمبلغ سفارش: " + amount + " تومان\nآدرس کیف پول: " + String(paymentInfo.address ?? "برای دریافت آدرس با پشتیبانی تماس بگیرید") + "\nشبکه: TON فقط\n\nپس از انتقال، هش تراکنش (Transaction Hash) را همین‌جا بفرست.";
     await reply(chatId, instructions, mainKeyboard());
     return;
   }
@@ -749,7 +749,7 @@ async function handleCallback(query: TelegramCallback) {
     return;
   }
   if (data === "cart") { await answerCallback(query.id); await showCart(chatId, userId); return; }
-  if (data === "checkout") { await answerCallback(query.id); await checkout(chatId, query.from); return; }
+  if (data === "checkout") { await answerCallback(query.id); await beginCheckout(chatId, query.from); return; }
   if (data === "clear") {
     const session = await getSession(userId, chatId);
     session.items = [];
@@ -1108,7 +1108,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
       for (const adminId of admins) {
         try {
           await telegram("sendPhoto", { chat_id: adminId, photo: photo.file_id,
-            caption: "🧾 رسید کارت‌به‌کارت سفارش #" + order.order_number + "\\nکاربر: " + user.id + (user.username ? " @" + user.username : ""),
+            caption: "🧾 رسید کارت‌به‌کارت سفارش #" + order.order_number + "\nکاربر: " + user.id + (user.username ? " @" + user.username : ""),
             reply_markup: { inline_keyboard: [[
               { text: "✅ تأیید پرداخت", callback_data: "payapprove:" + order.id },
               { text: "❌ رد پرداخت", callback_data: "payreject:" + order.id },
@@ -1167,7 +1167,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
   if (command === "/setpaycategory") { await adminSetPaymentRule(chatId, user.id, text, "category"); return; }
   if (command === "/setpayproduct") { await adminSetPaymentRule(chatId, user.id, text, "product"); return; }
   if (command === "/approve" || command === "/reject") {
-    const orderNumber = Number(text.trim().split(/\\s+/)[1]);
+    const orderNumber = Number(text.trim().split(/\s+/)[1]);
     if (!isAdmin(user.id) || !Number.isInteger(orderNumber) || orderNumber < 1) { await reply(chatId, "فرمت: /approve order_number یا /reject order_number", mainKeyboard()); return; }
     const { data: order } = await getDb().from("orders").select("id").eq("order_number", orderNumber).maybeSingle();
     if (!order) { await reply(chatId, "سفارش پیدا نشد.", mainKeyboard()); return; }
