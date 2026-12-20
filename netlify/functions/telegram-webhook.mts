@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 type TelegramUser = { id: number; username?: string; first_name?: string; last_name?: string; language_code?: string };
 type TelegramChat = { id: number; type: string; title?: string };
 type TelegramMessage = {
-  message_id: number; text?: string; chat: TelegramChat; from?: TelegramUser;
+  message_id: number; text?: string; chat: TelegramChat; from?: TelegramUser; photo?: Array<{ file_id: string; file_size?: number }>;
   successful_payment?: { currency: string; total_amount: number; invoice_payload: string; telegram_payment_charge_id: string };
 };
 type TelegramCallback = { id: string; from: TelegramUser; data?: string; message?: TelegramMessage };
@@ -91,7 +91,11 @@ function toman(irr: number) {
   return new Intl.NumberFormat("fa-IR").format(Math.round(Number(irr) / 10));
 }
 function priceText(product: Product) {
-  return isQuote(product) ? "استعلام قیمت" : toman(product.price_irr) + " تومان";
+  if (isQuote(product)) return "استعلام قیمت";
+  if (product.metadata?.unit === "GB" && Number(product.metadata?.price_per_gb_toman) > 0) {
+    return new Intl.NumberFormat("fa-IR").format(Number(product.metadata.price_per_gb_toman)) + " تومان / GB";
+  }
+  return toman(product.price_irr) + " تومان";
 }
 
 async function loadCategories(): Promise<Category[]> {
@@ -203,6 +207,12 @@ async function addItem(session: CartSession, product: Product, configuration: Re
 
 async function beginAdd(chatId: number, session: CartSession, product: Product) {
   const meta = product.metadata ?? {};
+  if (meta.requires_customer_image === true) {
+    session.pending_action = { type: "gift_image", product_id: product.id };
+    await saveSession(session);
+    await reply(chatId, "برای «" + productTitle(product) + "» عکس موردنظر را همین‌جا به صورت تصویر ارسال کن تا به سفارش پیوست شود.", mainKeyboard());
+    return;
+  }
   if (meta.unit === "GB" && Number(meta.price_per_gb_toman) > 0) {
     session.pending_action = { type: "volume", product_id: product.id };
     await saveSession(session);
@@ -230,8 +240,12 @@ function cartSummary(items: CartItem[], products: Product[]) {
     if (!product) continue;
     const lineQuote = isQuote(product);
     quote = quote || lineQuote;
-    const line = lineQuote ? "استعلام قیمت" : toman(Number(product.price_irr) * item.quantity) + " تومان";
-    if (!lineQuote) total += Number(product.price_irr) * item.quantity;
+    const volume = Number(item.configuration?.volume_gb ?? 0);
+    const unitIrr = product.metadata?.unit === "GB" && Number(product.metadata?.price_per_gb_toman) > 0
+      ? Math.round(Number(product.metadata.price_per_gb_toman) * volume * 10)
+      : Number(product.price_irr);
+    const line = lineQuote ? "استعلام قیمت" : toman(unitIrr * item.quantity) + " تومان";
+    if (!lineQuote) total += unitIrr * item.quantity;
     const config = item.configuration?.volume_gb ? " · " + String(item.configuration.volume_gb) + "GB" : "";
     lines.push("• " + productTitle(product) + config + " × " + item.quantity + " — " + line);
   }
@@ -462,6 +476,10 @@ async function handlePendingText(chatId: number, user: TelegramUser, text: strin
       await addItem(session, product, config);
       await reply(chatId, "✅ " + productTitle(product) + " با حجم " + volume + "GB به سبد اضافه شد.", mainKeyboard());
     }
+    return true;
+  }
+  if (pending.type === "gift_image") {
+    await reply(chatId, "لطفاً عکس را به صورت تصویر (Photo) ارسال کن، نه متن یا فایل متنی.", mainKeyboard());
     return true;
   }
   if (pending.type === "config_name") {
@@ -726,7 +744,7 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
     return;
   }
   const { data: items, error: itemError } = await getDb().from("order_items")
-    .select("quantity,configuration,products(slug,title,metadata,price_irr)")
+    .select("id,product_id,quantity,configuration,products(slug,title,metadata,price_irr)")
     .eq("order_id", order.id);
   if (itemError || !items?.length) { await reply(chatId, "اقلام سفارش پیدا نشدند.", mainKeyboard()); return; }
   let total = 0;
@@ -747,9 +765,14 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
       return;
     }
     total += unitStars * Number(item.quantity);
+    if (total > 2000000000) { await reply(chatId, "مبلغ فاکتور از سقف مجاز بیشتر است؛ سفارش را به چند سفارش کوچک‌تر تقسیم کن.", mainKeyboard()); return; }
     const configForPrice = item.configuration as Record<string, unknown>;
     const unitIrr = meta.unit === "GB" ? Math.round(Number(meta.price_per_gb_toman ?? 0) * Number(configForPrice?.volume_gb ?? 0) * 10) : Number(product.price_irr);
     totalIrr += unitIrr * Number(item.quantity);
+    const { error: lineError } = await getDb().from("order_items")
+      .update({ unit_price_irr: unitIrr, product_snapshot: { product_id: item.product_id, slug: product.slug, title: product.title, currency: "IRR", unit_price_irr: unitIrr } })
+      .eq("id", item.id);
+    if (lineError) { await reply(chatId, "به‌روزرسانی مبلغ اقلام سفارش انجام نشد.", mainKeyboard()); return; }
     title = product.title?.fa ?? product.slug;
   }
   const { error: updateError } = await getDb().from("orders")
@@ -807,6 +830,31 @@ async function handlePrivateMessage(message: TelegramMessage) {
   const command = text.split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (message.successful_payment) { await handleSuccessfulPayment(message); return; }
+  if (message.photo?.length) {
+    const session = await getSession(user.id, chatId);
+    if (session.pending_action?.type !== "gift_image") {
+      await reply(chatId, "برای ارسال عکس، ابتدا محصولی را انتخاب کن که به تصویر نیاز دارد.", mainKeyboard());
+      return;
+    }
+    const products = await loadProducts();
+    const product = products.find((entry) => entry.id === session.pending_action.product_id);
+    if (!product) {
+      session.pending_action = {};
+      await saveSession(session);
+      await reply(chatId, "این محصول دیگر فعال نیست.", mainKeyboard());
+      return;
+    }
+    const photo = message.photo[message.photo.length - 1];
+    await addItem(session, product, { telegram_photo_file_id: photo.file_id });
+    const admins = env("TELEGRAM_ADMIN_IDS").split(",").map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+    for (const adminId of admins) {
+      try {
+        await telegram("sendPhoto", { chat_id: adminId, photo: photo.file_id, caption: "تصویر سفارش گیفت از کاربر " + user.id + " · محصول " + product.slug });
+      } catch { /* Photo file id is also retained in the order item configuration. */ }
+    }
+    await reply(chatId, "✅ عکس دریافت شد و محصول به سبد خرید اضافه شد.", mainKeyboard());
+    return;
+  }
   if (command === "/id") { await reply(chatId, "شناسه عددی تلگرام شما: " + user.id, mainKeyboard()); return; }
 
   if (command === "/start" || command === "/verify") {
