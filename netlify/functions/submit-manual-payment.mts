@@ -64,7 +64,7 @@ export default async (req: Request) => {
 
   let receiptPath: string | null = null;
   let network: string | null = null;
-  let txHash: string | null = null;
+  let txHash = "";
   if (method === "bank_transfer") {
     const mime = String(body.contentType ?? "");
     const ext = mime === "application/pdf" ? "pdf" : mime === "image/jpeg" ? "jpg" :
