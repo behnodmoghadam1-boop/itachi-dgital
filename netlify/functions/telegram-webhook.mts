@@ -336,7 +336,127 @@ async function showTerms(chatId: number, userId: number) {
   if (session.terms_accepted_at) await reply(chatId, "قبلاً قوانین را پذیرفته‌ای. در صورت تغییر قوانین، لطفاً دوباره مطالعه کن.", mainKeyboard());
 }
 
-async function checkout(chatId: number, user: TelegramUser) {
+
+// Payment routing is controlled by admins and stored separately from provider credentials.
+type PayMethod = "telegram_stars" | "bank_transfer" | "crypto";
+const methodAliases: Record<string, PayMethod> = {
+  stars: "telegram_stars", telegram_stars: "telegram_stars", xtr: "telegram_stars",
+  card: "bank_transfer", card_to_card: "bank_transfer", bank: "bank_transfer", bank_transfer: "bank_transfer",
+  ton: "crypto", crypto: "crypto", crypto_wallet: "crypto",
+};
+function parsePayMethods(raw: string): PayMethod[] {
+  return [...new Set(raw.split(/[,+]/).map((part) => methodAliases[part.trim().toLowerCase()]).filter(Boolean))];
+}
+async function loadPaymentConfig() {
+  const { data, error } = await getDb().from("store_settings").select("key,value")
+    .in("key", ["checkout_payment_methods", "payment_routing"]);
+  if (error) throw error;
+  const values = Object.fromEntries((data ?? []).map((row) => [row.key, row.value as Record<string, unknown>]));
+  const providers = values.checkout_payment_methods ?? {};
+  const routing = values.payment_routing ?? {};
+  return { providers, routing };
+}
+async function savePaymentRouting(routing: Record<string, unknown>) {
+  const { error } = await getDb().from("store_settings").upsert({
+    key: "payment_routing", value: routing, updated_at: new Date().toISOString(),
+  }, { onConflict: "key" });
+  if (error) throw error;
+}
+function providerEnabled(providers: Record<string, unknown>, method: PayMethod) {
+  const key = method === "telegram_stars" ? "telegram_stars" : method === "bank_transfer" ? "card_to_card" : "crypto_wallet";
+  const config = providers[key] as Record<string, unknown> | undefined;
+  return config?.enabled === true;
+}
+async function allowedMethodsForProducts(products: Product[]): Promise<PayMethod[]> {
+  const { providers, routing } = await loadPaymentConfig();
+  const defaults = Array.isArray(routing.default) ? routing.default as string[] : ["telegram_stars"];
+  const productRules = (routing.products && typeof routing.products === "object" ? routing.products : {}) as Record<string, string[]>;
+  const categoryRules = (routing.categories && typeof routing.categories === "object" ? routing.categories : {}) as Record<string, string[]>;
+  const sets = products.map((product) => {
+    const meta = product.metadata ?? {};
+    // These Telegram-native digital product types must use Stars inside Telegram.
+    if (meta.telegram_stars_only === true || ["stars", "premium", "nft", "gift"].includes(product.product_type)) {
+      return ["telegram_stars"] as string[];
+    }
+    const configured = Array.isArray(meta.payment_methods) ? meta.payment_methods as string[]
+      : productRules[product.id] ?? (product.category_id ? categoryRules[product.category_id] : undefined) ?? defaults;
+    return configured;
+  });
+  if (!sets.length) return [];
+  return (["telegram_stars", "bank_transfer", "crypto"] as PayMethod[])
+    .filter((method) => sets.every((set) => set.some((value) => methodAliases[String(value).toLowerCase()] === method)) && providerEnabled(providers, method));
+}
+async function adminSetPaymentRule(chatId: number, userId: number, text: string, scope: "default" | "category" | "product") {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  const parts = text.trim().split(/\\s+/);
+  const target = parts[1];
+  const methods = parsePayMethods(parts[2] ?? "");
+  if ((scope !== "default" && !target) || !methods.length) {
+    await reply(chatId, "روش‌ها: card,ton,stars\n/setpaydefault card,ton,stars\n/setpaycategory category-slug card,ton\n/setpayproduct product-slug stars", mainKeyboard());
+    return;
+  }
+  const { routing } = await loadPaymentConfig();
+  const next = { ...routing } as Record<string, unknown>;
+  if (scope === "default") next.default = methods;
+  if (scope === "category") {
+    const { data: category, error } = await getDb().from("categories").select("id,slug").eq("slug", target).maybeSingle();
+    if (error || !category) { await reply(chatId, "دسته‌بندی پیدا نشد: " + target, mainKeyboard()); return; }
+    const map = { ...((next.categories ?? {}) as Record<string, string[]>) };
+    map[category.id] = methods;
+    next.categories = map;
+  }
+  if (scope === "product") {
+    const { data: product, error } = await getDb().from("products").select("id,slug").eq("slug", target).maybeSingle();
+    if (error || !product) { await reply(chatId, "محصول پیدا نشد: " + target, mainKeyboard()); return; }
+    const map = { ...((next.products ?? {}) as Record<string, string[]>) };
+    map[product.id] = methods;
+    next.products = map;
+  }
+  await savePaymentRouting(next);
+  await reply(chatId, "✅ تنظیم روش پرداخت ذخیره شد.\nمحدوده: " + (scope === "default" ? "پیش‌فرض فروشگاه" : target) +
+    "\nروش‌ها: " + methods.join(", ") + "\n\nمحصولات دیجیتال تلگرامیِ Stars-only همچنان فقط با Stars پرداخت می‌شوند.", mainKeyboard());
+}
+async function showPaymentRoutingHelp(chatId: number, userId: number) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  const { routing } = await loadPaymentConfig();
+  const defaults = Array.isArray(routing.default) ? (routing.default as string[]).join(", ") : "telegram_stars (پیش‌فرض)";
+  await reply(chatId, "⚙️ مدیریت روش‌های پرداخت\n\nپیش‌فرض فعلی: " + defaults +
+    "\n\n/setpaydefault card,ton,stars\n/setpaycategory category-slug card,ton\n/setpayproduct product-slug stars\n\nنام روش‌ها: card یا bank_transfer، ton یا crypto، stars یا telegram_stars.\nقانون محصول بر دسته‌بندی و قانون دسته‌بندی بر پیش‌فرض اولویت دارد.\nبرای غیرفعال‌کردن روش در یک محدوده، همان دستور را با روش‌های باقی‌مانده اجرا کن.", mainKeyboard());
+}
+async function notifyManualPaymentAdmins(order: { id: string; order_number: number }, user: TelegramUser, method: PayMethod, extra = "") {
+  const admins = env("TELEGRAM_ADMIN_IDS").split(",").map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+  const caption = "🧾 پرداخت دستی سفارش #" + order.order_number + "\nکاربر: " + user.id +
+    (user.username ? " @" + user.username : "") + "\nروش: " + method + (extra ? "\n" + extra : "") +
+    "\n\nپس از بررسی واقعی تراکنش، یکی از گزینه‌ها را بزنید.";
+  for (const adminId of admins) {
+    try { await reply(adminId, caption, { inline_keyboard: [[
+      { text: "✅ تأیید پرداخت", callback_data: "payapprove:" + order.id },
+      { text: "❌ رد پرداخت", callback_data: "payreject:" + order.id },
+    ]] }); } catch { /* order remains submitted for later review */ }
+  }
+}
+async function reviewManualPayment(chatId: number, userId: number, orderId: string, approve: boolean) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  const { data: order, error } = await getDb().from("orders")
+    .select("id,order_number,customer_telegram_id,payment_method,payment_status")
+    .eq("id", orderId).maybeSingle();
+  if (error || !order || !["bank_transfer", "crypto"].includes(order.payment_method) || order.payment_status !== "submitted") {
+    await reply(chatId, "این سفارش در انتظار بررسی پرداخت دستی نیست یا قبلاً بررسی شده است.", mainKeyboard());
+    return;
+  }
+  const nextStatus = approve ? "verified" : "rejected";
+  const { error: updateError } = await getDb().from("orders").update({
+    payment_status: nextStatus, ...(approve ? { verified_by_telegram_id: userId, verified_at: new Date().toISOString() } : {}),
+    updated_at: new Date().toISOString(),
+  }).eq("id", order.id).eq("payment_status", "submitted");
+  if (updateError) { await reply(chatId, "ثبت نتیجه بررسی ناموفق بود.", mainKeyboard()); return; }
+  await reply(order.customer_telegram_id, approve
+    ? "✅ پرداخت سفارش #" + order.order_number + " توسط مدیر تأیید شد. سفارش برای بررسی و انجام به صف اجرا رفت."
+    : "❌ پرداخت سفارش #" + order.order_number + " تأیید نشد. برای پیگیری با پشتیبانی پیام بده.", mainKeyboard());
+  await reply(chatId, (approve ? "✅ پرداخت تأیید شد؛ سفارش همچنان در صف انجام مدیر است." : "❌ پرداخت رد شد.") + " سفارش #" + order.order_number, mainKeyboard());
+}
+
+async function beginCheckout(chatId: number, user: TelegramUser) {
   const session = await getSession(user.id, chatId);
   if (!session.items.length) {
     await reply(chatId, "سبد خرید خالی است.", mainKeyboard());
