@@ -620,7 +620,7 @@ async function handlePendingText(chatId: number, user: TelegramUser, text: strin
     const method = String(pending.method ?? "");
     if (method === "crypto") {
       const hash = text.trim();
-      if (!/^[A-Za-z0-9_-]{32,128}$/.test(hash)) {
+      if (!/^[A-Za-z0-9_+\\/=\\-]{32,128}$/.test(hash)) {
         await reply(chatId, "هش تراکنش TON معتبر به نظر نمی‌رسد. هش کامل تراکنش را بفرست؛ برای لغو /cancel را ارسال کن.", mainKeyboard());
         return true;
       }
@@ -1074,7 +1074,7 @@ async function showPaymentInfo(chatId: number) {
 }
 async function showHelp(chatId: number) {
   await reply(chatId,
-    "ℹ️ راهنمای فروشگاه ITACHI DGITAL\n\n🛍 خرید محصولات: مشاهده دسته‌بندی‌ها و جزئیات\n🛒 سبد خرید: افزودن، حذف و تغییر تعداد\n📦 سفارش‌های من: مشاهده وضعیت سفارش‌ها\n🔎 جستجوی محصول: جستجو در عنوان و توضیحات\n💎 پرداخت: فاکتور امن Telegram Stars برای محصولات دارای قیمت XTR\n🆘 پشتیبانی: ثبت درخواست مستقیم برای مدیران\n📜 قوانین خرید: شرایط سفارش و پرداخت\nمدیران: /starsprices ، /setstars ، /invoice\n\nبرای شروع /start و برای راهنمایی /help را بفرست.",
+    "ℹ️ راهنمای فروشگاه ITACHI DGITAL\n\n🛍 خرید محصولات: مشاهده دسته‌بندی‌ها و جزئیات\n🛒 سبد خرید: افزودن، حذف و تغییر تعداد\n📦 سفارش‌های من: مشاهده وضعیت سفارش‌ها\n🔎 جستجوی محصول: جستجو در عنوان و توضیحات\n💎 پرداخت: انتخاب روش مجاز هنگام تسویه‌حساب\n🆘 پشتیبانی: ثبت درخواست مستقیم برای مدیران\n📜 قوانین خرید: شرایط سفارش و پرداخت\nمدیران: /paymethods ، /setpaydefault ، /setpaycategory ، /setpayproduct ، /approve ، /reject ، /starsprices ، /setstars ، /invoice\n\nبرای شروع /start و برای راهنمایی /help را بفرست.",
     mainKeyboard()
   );
 }
