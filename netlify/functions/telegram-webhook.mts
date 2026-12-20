@@ -458,6 +458,25 @@ async function reviewManualPayment(chatId: number, userId: number, orderId: stri
 
 async function beginCheckout(chatId: number, user: TelegramUser) {
   const session = await getSession(user.id, chatId);
+  if (!session.items.length) { await reply(chatId, "سبد خرید خالی است.", mainKeyboard()); return; }
+  if (!session.terms_accepted_at) {
+    await reply(chatId, termsText(), { inline_keyboard: [[{ text: "✅ قوانین را می‌پذیرم", callback_data: "terms_accept" }]] });
+    return;
+  }
+  const products = await loadProducts();
+  const productMap = new Map(products.map((product) => [product.id, product]));
+  const validItems = session.items.filter((item) => productMap.has(item.product_id));
+  if (!validItems.length) { await reply(chatId, "محصولات سبد دیگر فعال نیستند. لطفاً سبد را دوباره بررسی کن.", mainKeyboard()); return; }
+  const allowed = await allowedMethodsForProducts(validItems.map((item) => productMap.get(item.product_id)!));
+  if (!allowed.length) {
+    await reply(chatId, "برای این ترکیب از محصولات روش پرداخت مشترکی فعال نیست. لطفاً محصولات را جداگانه سفارش بده یا تنظیمات پرداخت را از مدیر پیگیری کن.", mainKeyboard());
+    return;
+  }
+  const labels: Record<PayMethod,string> = { telegram_stars: "⭐ Telegram Stars", bank_transfer: "💳 کارت‌به‌کارت", crypto: "💎 کیف پول TON" };
+  await reply(chatId, "روش پرداخت سفارش را انتخاب کن:", { inline_keyboard: allowed.map((method) => [{ text: labels[method], callback_data: "paymethod:" + method }]) });
+}
+async function completeCheckout(chatId: number, user: TelegramUser, method: PayMethod) {
+  const session = await getSession(user.id, chatId);
   if (!session.items.length) {
     await reply(chatId, "سبد خرید خالی است.", mainKeyboard());
     return;
@@ -502,7 +521,7 @@ async function beginCheckout(chatId: number, user: TelegramUser) {
     p_customer_username: user.username ?? null,
     p_customer_name: [user.first_name, user.last_name].filter(Boolean).join(" ") || null,
     p_customer_locale: session.locale,
-    p_payment_method: "telegram_stars",
+    p_payment_method: method,
     p_idempotency_key: idempotencyKey,
     p_items: rpcItems,
     p_customer_note: null,
@@ -516,7 +535,7 @@ async function beginCheckout(chatId: number, user: TelegramUser) {
   session.pending_action = {};
   await saveSession(session);
 
-  if (starsReady && !result.quote_required) {
+  if (method === "telegram_stars" && starsReady && !result.quote_required) {
     const payload = "itachi:" + result.order_id + ":" + user.id;
     const { error: updateError } = await getDb().from("orders")
       .update({ payment_reference: "xtr:" + starsTotal })
@@ -537,6 +556,21 @@ async function beginCheckout(chatId: number, user: TelegramUser) {
       await reply(chatId, "سفارش #" + result.order_number + " ثبت شد، اما ارسال فاکتور Stars انجام نشد. از بخش پشتیبانی پیگیری کن.\n" + String(sendError).slice(0, 250), mainKeyboard());
       return;
     }
+  }
+
+  if (method === "bank_transfer" || method === "crypto") {
+    const { providers } = await loadPaymentConfig();
+    const providerKey = method === "bank_transfer" ? "card_to_card" : "crypto_wallet";
+    const paymentInfo = (providers[providerKey] ?? {}) as Record<string, unknown>;
+    session.pending_action = { type: "manual_payment", order_id: result.order_id, method };
+    await saveSession(session);
+    const orderRow = await getDb().from("orders").select("amount_irr").eq("id", result.order_id).single();
+    const amount = toman(Number(orderRow.data?.amount_irr ?? 0));
+    const instructions = method === "bank_transfer"
+      ? "💳 پرداخت کارت‌به‌کارت سفارش #" + result.order_number + "\\nمبلغ: " + amount + " تومان\\nشماره کارت: " + String(paymentInfo.card_number ?? "برای دریافت اطلاعات کارت با پشتیبانی تماس بگیرید") + "\\nبه نام: " + String(paymentInfo.account_holder ?? "") + "\\n\\nپس از واریز، تصویر رسید را همین‌جا ارسال کن."
+      : "💎 پرداخت با شبکه TON برای سفارش #" + result.order_number + "\\nمبلغ سفارش: " + amount + " تومان\\nآدرس کیف پول: " + String(paymentInfo.address ?? "برای دریافت آدرس با پشتیبانی تماس بگیرید") + "\\nشبکه: TON فقط\\n\\nپس از انتقال، هش تراکنش (Transaction Hash) را همین‌جا بفرست.";
+    await reply(chatId, instructions, mainKeyboard());
+    return;
   }
 
   await reply(chatId,
