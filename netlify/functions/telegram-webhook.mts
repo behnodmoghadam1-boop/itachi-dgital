@@ -135,7 +135,8 @@ function isAdmin(userId: number) {
 
 function isOwner(userId: number) {
   const ownerId = env("TELEGRAM_OWNER_ID");
-  return Boolean(ownerId) && ownerId === String(userId) && isAdmin(userId);
+  const ownerIds = ownerId.split(",").map((id) => id.trim()).filter(Boolean);
+  return ownerIds.includes(String(userId)) && isAdmin(userId);
 }
 
 export default async (req: Request) => {
