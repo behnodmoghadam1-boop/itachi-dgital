@@ -1,4 +1,7 @@
-import type { DeploySucceededEvent } from "@netlify/functions";
+type DeploySucceededEvent = {
+  deploy: { context: string };
+  site: { url?: string };
+};
 
 export default {
   async deploySucceeded(event: DeploySucceededEvent) {
