@@ -620,7 +620,7 @@ async function handlePendingText(chatId: number, user: TelegramUser, text: strin
     const method = String(pending.method ?? "");
     if (method === "crypto") {
       const hash = text.trim();
-      if (!/^[A-Za-z0-9_+\\/=\\-]{32,128}$/.test(hash)) {
+      if (!/^[A-Za-z0-9_+=-]{32,128}$/.test(hash)) {
         await reply(chatId, "هش تراکنش TON معتبر به نظر نمی‌رسد. هش کامل تراکنش را بفرست؛ برای لغو /cancel را ارسال کن.", mainKeyboard());
         return true;
       }
