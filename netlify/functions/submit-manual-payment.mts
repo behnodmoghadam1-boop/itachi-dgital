@@ -107,9 +107,9 @@ export default async (req: Request) => {
     p_order_id: order.id,
     p_customer_telegram_id: user.id,
     p_payment_method: method,
-    p_receipt_storage_path: receiptPath,
-    p_crypto_network: network,
-    p_crypto_tx_hash: txHash,
+    p_receipt_storage_path: receiptPath ?? undefined,
+    p_crypto_network: network ?? undefined,
+    p_crypto_tx_hash: txHash ?? undefined,
     p_customer_note: note || null,
   });
   if (error) {
