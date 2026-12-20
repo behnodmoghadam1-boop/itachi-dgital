@@ -387,6 +387,9 @@ async function checkout(chatId: number, user: TelegramUser) {
   });
   if (error) throw error;
   const result = data as { order_id: string; order_number: number; quote_required?: boolean };
+  const { error: sourceError } = await getDb().from("orders")
+    .update({ checkout_source: "telegram_bot" }).eq("id", result.order_id).eq("customer_telegram_id", user.id);
+  if (sourceError) throw sourceError;
   session.items = [];
   session.pending_action = {};
   await saveSession(session);
@@ -790,7 +793,7 @@ async function adminSendInvoice(chatId: number, userId: number, orderNumber: num
     title = product.title?.fa ?? product.slug;
   }
   const { error: updateError } = await getDb().from("orders")
-    .update({ payment_reference: "xtr:" + total, amount_irr: totalIrr })
+    .update({ payment_reference: "xtr:" + total, amount_irr: totalIrr, product_snapshot: { title: { fa: title }, currency: "IRR", amount_irr: totalIrr } })
     .eq("id", order.id).eq("payment_status", "pending");
   if (updateError) { await reply(chatId, "ثبت مبلغ فاکتور انجام نشد.", mainKeyboard()); return; }
   const payload = "itachi:" + order.id + ":" + order.customer_telegram_id;
