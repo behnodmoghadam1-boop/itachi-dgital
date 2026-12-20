@@ -18,7 +18,7 @@ type Product = {
 type CartItem = { product_id: string; quantity: number; configuration: Record<string, unknown> };
 type CartSession = {
   telegram_user_id: number; chat_id: number; items: CartItem[];
-  pending_action: Record<string, unknown>; terms_accepted_at: string | null;
+  pending_action: Record<string, unknown>; terms_accepted_at: string | null; locale: string;
 };
 
 const env = (key: string) => Netlify.env.get(key)?.trim() ?? "";
@@ -58,7 +58,8 @@ function mainKeyboard() {
       [{ text: "🛒 سبد خرید" }, { text: "📦 سفارش‌های من" }],
       [{ text: "🔎 جستجوی محصول" }, { text: "💎 پرداخت با استارز" }],
       [{ text: "🎁 گیفت و NFT" }, { text: "🆘 پشتیبانی" }],
-      [{ text: "📜 قوانین خرید" }, { text: "🏠 خانه" }],
+      [{ text: "📜 قوانین خرید" }, { text: "🌐 زبان" }],
+      [{ text: "🏠 خانه" }],
     ],
     resize_keyboard: true, is_persistent: true,
     input_field_placeholder: "یک بخش از فروشگاه را انتخاب کن",
@@ -75,14 +76,14 @@ function translated(value: unknown, fallback: string) {
   return fallback;
 }
 
-function categoryTitle(category: Category) {
-  return translated(category.translations?.fa, category.slug);
+function categoryTitle(category: Category, locale = "fa") {
+  return translated(category.translations?.[locale] ?? category.translations?.fa, category.slug);
 }
-function productTitle(product: Product) {
-  return product.title?.fa ?? product.slug;
+function productTitle(product: Product, locale = "fa") {
+  return product.title?.[locale] ?? product.title?.fa ?? product.slug;
 }
-function productDescription(product: Product) {
-  return product.description?.fa ?? "";
+function productDescription(product: Product, locale = "fa") {
+  return product.description?.[locale] ?? product.description?.fa ?? "";
 }
 function isQuote(product: Product) {
   return product.metadata?.price_on_request === true || Number(product.price_irr) <= 0;
@@ -90,12 +91,13 @@ function isQuote(product: Product) {
 function toman(irr: number) {
   return new Intl.NumberFormat("fa-IR").format(Math.round(Number(irr) / 10));
 }
-function priceText(product: Product) {
-  if (isQuote(product)) return "استعلام قیمت";
+function priceText(product: Product, locale = "fa") {
+  if (isQuote(product)) return locale === "en" ? "Price on request" : locale === "ar" ? "السعر عند الطلب" : "استعلام قیمت";
+  const formatter = new Intl.NumberFormat(locale === "fa" ? "fa-IR" : locale);
   if (product.metadata?.unit === "GB" && Number(product.metadata?.price_per_gb_toman) > 0) {
-    return new Intl.NumberFormat("fa-IR").format(Number(product.metadata.price_per_gb_toman)) + " تومان / GB";
+    return formatter.format(Number(product.metadata.price_per_gb_toman)) + (locale === "fa" ? " تومان / GB" : " Toman / GB");
   }
-  return toman(product.price_irr) + " تومان";
+  return formatter.format(Math.round(Number(product.price_irr) / 10)) + (locale === "fa" ? " تومان" : " Toman");
 }
 
 async function loadCategories(): Promise<Category[]> {
@@ -114,15 +116,15 @@ async function loadProducts(): Promise<Product[]> {
 
 async function getSession(userId: number, chatId: number): Promise<CartSession> {
   const { data, error } = await getDb().from("telegram_cart_sessions")
-    .select("telegram_user_id,chat_id,items,pending_action,terms_accepted_at")
+    .select("telegram_user_id,chat_id,items,pending_action,terms_accepted_at,locale")
     .eq("telegram_user_id", userId).maybeSingle();
   if (error) throw error;
   return data ? {
     telegram_user_id: userId, chat_id: chatId,
     items: Array.isArray(data.items) ? data.items as CartItem[] : [],
     pending_action: data.pending_action && typeof data.pending_action === "object" ? data.pending_action : {},
-    terms_accepted_at: data.terms_accepted_at ?? null,
-  } : { telegram_user_id: userId, chat_id: chatId, items: [], pending_action: {}, terms_accepted_at: null };
+    terms_accepted_at: data.terms_accepted_at ?? null, locale: data.locale ?? "fa",
+  } : { telegram_user_id: userId, chat_id: chatId, items: [], pending_action: {}, terms_accepted_at: null, locale: "fa" };
 }
 
 async function saveSession(session: CartSession) {
@@ -130,13 +132,14 @@ async function saveSession(session: CartSession) {
   const { error } = await getDb().from("telegram_cart_sessions").upsert({
     telegram_user_id: session.telegram_user_id, chat_id: session.chat_id,
     items: session.items, pending_action: session.pending_action,
-    terms_accepted_at: session.terms_accepted_at,
+    terms_accepted_at: session.terms_accepted_at, locale: session.locale,
     updated_at: now.toISOString(), expires_at: new Date(now.getTime() + 30 * 86400000).toISOString(),
   }, { onConflict: "telegram_user_id" });
   if (error) throw error;
 }
 
-async function showCategories(chatId: number) {
+async function showCategories(chatId: number, userId: number) {
+  const locale = (await getSession(userId, chatId)).locale;
   const categories = await loadCategories();
   if (!categories.length) {
     await reply(chatId, "فعلاً دسته‌بندی فعالی ثبت نشده است.", mainKeyboard());
@@ -144,7 +147,7 @@ async function showCategories(chatId: number) {
   }
   const rows: Array<Array<{ text: string }>> = [];
   for (let i = 0; i < categories.length; i += 2) {
-    rows.push(categories.slice(i, i + 2).map((category) => ({ text: categoryTitle(category) })));
+    rows.push(categories.slice(i, i + 2).map((category) => ({ text: categoryTitle(category, locale) })));
   }
   rows.push([{ text: "⬅️ منوی اصلی" }, { text: "🏠 خانه" }]);
   await reply(chatId, "🗂 دسته‌بندی خدمات فروشگاه\nیکی از دسته‌ها را انتخاب کن:", {
@@ -153,7 +156,7 @@ async function showCategories(chatId: number) {
   });
 }
 
-async function showProductList(chatId: number, products: Product[], title: string, page = 0, categoryId = "all") {
+async function showProductList(chatId: number, products: Product[], title: string, page = 0, categoryId = "all", locale = "fa") {
   const pageSize = 8;
   const start = page * pageSize;
   const slice = products.slice(start, start + pageSize);
@@ -162,7 +165,7 @@ async function showProductList(chatId: number, products: Product[], title: strin
     return;
   }
   const rows: Array<Array<{ text: string; callback_data: string }>> = slice.map((product) => [{
-    text: (productTitle(product) + " · " + priceText(product)).slice(0, 64),
+    text: (productTitle(product, locale) + " · " + priceText(product, locale)).slice(0, 64),
     callback_data: "prod:" + product.id,
   }]);
   const pages = Math.ceil(products.length / pageSize);
@@ -176,11 +179,11 @@ async function showProductList(chatId: number, products: Product[], title: strin
   await reply(chatId, "برای سبد خرید، سفارش‌ها یا بخش‌های دیگر از منوی پایین استفاده کن.", mainKeyboard());
 }
 
-async function showProduct(chatId: number, product: Product) {
+async function showProduct(chatId: number, product: Product, locale = "fa") {
   const meta = product.metadata ?? {};
   const details = [
-    "🛍 " + productTitle(product), "", productDescription(product), "",
-    "قیمت: " + priceText(product),
+    "🛍 " + productTitle(product, locale), "", productDescription(product, locale), "",
+    (locale === "en" ? "Price: " : locale === "ar" ? "السعر: " : "قیمت: ") + priceText(product, locale),
     meta.duration_months ? "مدت: " + String(meta.duration_months) + " ماه" : "",
     meta.unit === "GB" ? "قیمت بر اساس حجم انتخابی محاسبه می‌شود." : "",
     meta.requires_config_name === true ? "برای ثبت سفارش، نام کانفیگ هم دریافت می‌شود." : "",
@@ -247,7 +250,7 @@ function cartSummary(items: CartItem[], products: Product[]) {
     const line = lineQuote ? "استعلام قیمت" : toman(unitIrr * item.quantity) + " تومان";
     if (!lineQuote) total += unitIrr * item.quantity;
     const config = item.configuration?.volume_gb ? " · " + String(item.configuration.volume_gb) + "GB" : "";
-    lines.push("• " + productTitle(product) + config + " × " + item.quantity + " — " + line);
+    lines.push("• " + productTitle(product, locale) + config + " × " + item.quantity + " — " + line);
   }
   lines.push("");
   lines.push("جمع فعلی: " + toman(total) + " تومان" + (quote ? " + موارد نیازمند استعلام" : ""));
@@ -257,7 +260,7 @@ function cartSummary(items: CartItem[], products: Product[]) {
 async function showCart(chatId: number, userId: number) {
   const session = await getSession(userId, chatId);
   const products = await loadProducts();
-  const summary = cartSummary(session.items, products);
+  const summary = cartSummary(session.items, products, session.locale);
   if (!session.items.length) {
     await reply(chatId, "🛒 سبد خریدت خالی است.\nاز بخش محصولات، کالاها یا خدمات را اضافه کن.", mainKeyboard());
     return;
@@ -367,7 +370,7 @@ async function checkout(chatId: number, user: TelegramUser) {
     p_telegram_chat_id: chatId,
     p_customer_username: user.username ?? null,
     p_customer_name: [user.first_name, user.last_name].filter(Boolean).join(" ") || null,
-    p_customer_locale: user.language_code ?? "fa",
+    p_customer_locale: session.locale,
     p_payment_method: "telegram_stars",
     p_idempotency_key: idempotencyKey,
     p_items: rpcItems,
@@ -546,17 +549,19 @@ async function handleCallback(query: TelegramCallback) {
     const parts = data.split(":");
     const categoryId = parts[1];
     const page = Math.max(0, Number(parts[2]) || 0);
+    const locale = (await getSession(userId, chatId)).locale;
     const products = await loadProducts();
     const filtered = categoryId === "all" ? products : products.filter((product) => product.category_id === categoryId);
     await answerCallback(query.id);
-    await showProductList(chatId, filtered, "🛍 محصولات فروشگاه", page, categoryId);
+    await showProductList(chatId, filtered, "🛍 محصولات فروشگاه", page, categoryId, locale);
     return;
   }
   if (data.startsWith("prod:")) {
     const products = await loadProducts();
     const product = products.find((entry) => entry.id === data.slice(5));
+    const locale = (await getSession(userId, chatId)).locale;
     await answerCallback(query.id);
-    if (product) await showProduct(chatId, product);
+    if (product) await showProduct(chatId, product, locale);
     else await reply(chatId, "این محصول دیگر فعال نیست.", mainKeyboard());
     return;
   }
@@ -910,20 +915,34 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
 
   const session = await getSession(user.id, chatId);
-  const menuLabels = ["🛍 خرید محصولات", "🗂 دسته‌بندی‌ها", "🛒 سبد خرید", "📦 سفارش‌های من", "🔎 جستجوی محصول", "💎 پرداخت با استارز", "🎁 گیفت و NFT", "🆘 پشتیبانی", "📜 قوانین خرید", "🏠 خانه"];
+  const menuLabels = ["🛍 خرید محصولات", "🗂 دسته‌بندی‌ها", "🛒 سبد خرید", "📦 سفارش‌های من", "🔎 جستجوی محصول", "💎 پرداخت با استارز", "🎁 گیفت و NFT", "🆘 پشتیبانی", "📜 قوانین خرید", "🌐 زبان", "🏠 خانه"];
   if (menuLabels.includes(text)) {
     session.pending_action = {};
     await saveSession(session);
   } else if (await handlePendingText(chatId, user, text, session)) return;
 
+  if (text === "🌐 زبان") {
+    await reply(chatId, "زبان نمایش محصولات و دسته‌بندی‌ها را انتخاب کن:", {
+      keyboard: [[{ text: "فارسی" }, { text: "English" }, { text: "العربية" }], [{ text: "⬅️ منوی اصلی" }]],
+      resize_keyboard: true, is_persistent: true,
+    });
+    return;
+  }
+  if (text === "فارسی" || text === "English" || text === "العربية") {
+    session.locale = text === "English" ? "en" : text === "العربية" ? "ar" : "fa";
+    session.pending_action = {};
+    await saveSession(session);
+    await reply(chatId, "✅ زبان فروشگاه تغییر کرد.", mainKeyboard());
+    return;
+  }
   if (text === "🛍 خرید محصولات" || text === "🗂 دسته‌بندی‌ها" || text === "🎁 گیفت و NFT") {
     if (text === "🎁 گیفت و NFT") {
       const categories = await loadCategories();
       const category = categories.find((entry) => entry.slug === "gifts" || entry.slug === "gifts-nft");
       if (category) {
         const products = await loadProducts();
-        await showProductList(chatId, products.filter((product) => product.category_id === category.id), "🎁 گیفت و NFT", 0, category.id);
-      } else await showCategories(chatId);
+        await showProductList(chatId, products.filter((product) => product.category_id === category.id), "🎁 گیفت و NFT", 0, category.id, session.locale);
+      } else await showCategories(chatId, user.id);
     } else await showCategories(chatId);
     return;
   }
@@ -949,10 +968,10 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
 
   const categories = await loadCategories();
-  const selectedCategory = categories.find((category) => categoryTitle(category) === text);
+  const selectedCategory = categories.find((category) => categoryTitle(category, session.locale) === text);
   if (selectedCategory) {
     const products = await loadProducts();
-    await showProductList(chatId, products.filter((product) => product.category_id === selectedCategory.id), "🗂 " + categoryTitle(selectedCategory), 0, selectedCategory.id);
+    await showProductList(chatId, products.filter((product) => product.category_id === selectedCategory.id), "🗂 " + categoryTitle(selectedCategory, session.locale), 0, selectedCategory.id, session.locale);
     return;
   }
   if (text.length >= 2 && !text.startsWith("/")) {
