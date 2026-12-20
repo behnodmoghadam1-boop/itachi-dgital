@@ -52,8 +52,10 @@ async function reply(chatId: number, text: string, replyMarkup?: Record<string, 
 }
 
 function mainKeyboard() {
+  const miniAppUrl = env("TELEGRAM_MINI_APP_URL") || "https://itachi-dgital-store-d2hc.netlify.app";
   return {
     keyboard: [
+      [{ text: "🚀 باز کردن مینی‌اپ", web_app: { url: miniAppUrl } }],
       [{ text: "🛍 خرید محصولات" }, { text: "🗂 دسته‌بندی‌ها" }],
       [{ text: "🛒 سبد خرید" }, { text: "📦 سفارش‌های من" }],
       [{ text: "🔎 جستجوی محصول" }, { text: "💎 پرداخت با استارز" }],
