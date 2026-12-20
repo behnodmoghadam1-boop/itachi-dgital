@@ -87,7 +87,7 @@ async function sendPaymentInstructions(chatId: number, method: "card_to_card" | 
   if (method === "card_to_card") {
     const card = typeof setting.card_number === "string" ? setting.card_number : "";
     const holder = typeof setting.account_holder === "string" ? setting.account_holder : "";
-    if (!/^\\d{16}$/.test(card) || !holder) {
+    if (!/^\d{16}$/.test(card) || !holder) {
       await reply(chatId, "اطلاعات کارت‌به‌کارت هنوز کامل تنظیم نشده است. با پشتیبانی تماس بگیرید.", storeKeyboard());
       return;
     }
