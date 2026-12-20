@@ -912,7 +912,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
   if (command === "/reply") {
     if (!isAdmin(user.id)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
-    const parts = text.split(/\\s+/);
+    const parts = text.split(/\s+/);
     const targetId = Number(parts[1]);
     const responseText = parts.slice(2).join(" ").trim();
     if (!Number.isSafeInteger(targetId) || targetId <= 0 || responseText.length < 2) {
@@ -920,7 +920,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
       return;
     }
     try {
-      await reply(targetId, "📩 پیام پشتیبانی ITACHI DGITAL:\\n\\n" + responseText, mainKeyboard());
+      await reply(targetId, "📩 پیام پشتیبانی ITACHI DGITAL:\n\n" + responseText, mainKeyboard());
       await reply(chatId, "✅ پاسخ برای کاربر ارسال شد.", mainKeyboard());
     } catch {
       await reply(chatId, "ارسال پیام ممکن نشد؛ کاربر باید ابتدا ربات را Start کرده باشد.", mainKeyboard());
