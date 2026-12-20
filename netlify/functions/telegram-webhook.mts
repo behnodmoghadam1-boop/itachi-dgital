@@ -449,11 +449,11 @@ async function handlePendingText(chatId: number, user: TelegramUser, text: strin
     session.pending_action = {};
     await saveSession(session);
     const products = await loadProducts();
-    const q = text.toLocaleLowerCase("fa");
+    const q = text.toLocaleLowerCase(session.locale);
     const results = products.filter((product) =>
-      (productTitle(product) + " " + productDescription(product) + " " + product.slug).toLocaleLowerCase("fa").includes(q)
+      (productTitle(product, session.locale) + " " + productDescription(product, session.locale) + " " + product.slug).toLocaleLowerCase(session.locale).includes(q)
     );
-    await showProductList(chatId, results, "🔎 نتایج جستجو برای: " + text);
+    await showProductList(chatId, results, "🔎 نتایج جستجو برای: " + text, 0, "all", session.locale);
     return true;
   }
   if (pending.type === "volume") {
@@ -915,7 +915,7 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
 
   const session = await getSession(user.id, chatId);
-  const menuLabels = ["🛍 خرید محصولات", "🗂 دسته‌بندی‌ها", "🛒 سبد خرید", "📦 سفارش‌های من", "🔎 جستجوی محصول", "💎 پرداخت با استارز", "🎁 گیفت و NFT", "🆘 پشتیبانی", "📜 قوانین خرید", "🌐 زبان", "🏠 خانه"];
+  const menuLabels = ["🛍 خرید محصولات", "🗂 دسته‌بندی‌ها", "🛒 سبد خرید", "📦 سفارش‌های من", "🔎 جستجوی محصول", "💎 پرداخت با استارز", "🎁 گیفت و NFT", "🆘 پشتیبانی", "📜 قوانین خرید", "🌐 زبان", "فارسی", "English", "العربية", "🏠 خانه"];
   if (menuLabels.includes(text)) {
     session.pending_action = {};
     await saveSession(session);
@@ -976,11 +976,11 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
   if (text.length >= 2 && !text.startsWith("/")) {
     const products = await loadProducts();
-    const q = text.toLocaleLowerCase("fa");
+    const q = text.toLocaleLowerCase(session.locale);
     const results = products.filter((product) =>
-      (productTitle(product) + " " + productDescription(product) + " " + product.slug).toLocaleLowerCase("fa").includes(q)
+      (productTitle(product, session.locale) + " " + productDescription(product, session.locale) + " " + product.slug).toLocaleLowerCase(session.locale).includes(q)
     );
-    if (results.length) { await showProductList(chatId, results, "🔎 نتایج جستجو"); return; }
+    if (results.length) { await showProductList(chatId, results, "🔎 نتایج جستجو", 0, "all", session.locale); return; }
   }
   await reply(chatId, "از گزینه‌های منوی پایین استفاده کن یا /help را بفرست.", mainKeyboard());
 }
