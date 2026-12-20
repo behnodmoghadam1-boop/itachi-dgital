@@ -658,6 +658,125 @@ function adminKeyboard() {
   return url ? { inline_keyboard: [[{ text: "پنل مدیریت", web_app: { url: url + (url.includes("?") ? "&" : "?") + "admin=1" } }]] } : undefined;
 }
 
+async function notifyAdmins(message: string) {
+  const admins = env("TELEGRAM_ADMIN_IDS").split(",").map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+  for (const adminId of admins) {
+    try { await reply(adminId, message); } catch { /* Admin may not have opened the bot. */ }
+  }
+}
+
+async function adminSetStars(chatId: number, userId: number, text: string, perGb = false) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  const parts = text.trim().split(/\\s+/);
+  const slug = parts[1];
+  const stars = Number(parts[2]);
+  const tomanPrice = Number(parts[3] ?? 0);
+  if (!slug || !Number.isInteger(stars) || stars < 1 || stars > 1000000) {
+    await reply(chatId, perGb
+      ? "فرمت: /setstarsgb product-slug stars_per_gb"
+      : "فرمت: /setstars product-slug stars [price_toman]", mainKeyboard());
+    return;
+  }
+  const { data: product, error } = await getDb().from("products")
+    .select("id,slug,price_irr,metadata").eq("slug", slug).maybeSingle();
+  if (error || !product) { await reply(chatId, "محصول پیدا نشد: " + slug, mainKeyboard()); return; }
+  const metadata = (product.metadata ?? {}) as Record<string, unknown>;
+  if (perGb) {
+    if (metadata.unit !== "GB") { await reply(chatId, "این محصول قیمت‌گذاری بر اساس GB ندارد.", mainKeyboard()); return; }
+    metadata.telegram_stars_per_gb = stars;
+  } else {
+    metadata.telegram_stars_price = stars;
+    if (metadata.price_on_request === true || Number(product.price_irr) <= 0) {
+      if (!Number.isInteger(tomanPrice) || tomanPrice < 1) {
+        await reply(chatId, "برای محصول استعلامی، قیمت تومان هم لازم است. فرمت: /setstars " + slug + " " + stars + " price_toman", mainKeyboard());
+        return;
+      }
+      metadata.price_on_request = false;
+    }
+  }
+  const update: Record<string, unknown> = { metadata, updated_at: new Date().toISOString() };
+  if (!perGb && (metadata.price_on_request === false) && Number(product.price_irr) <= 0) update.price_irr = tomanPrice * 10;
+  const { error: updateError } = await getDb().from("products").update(update).eq("id", product.id);
+  if (updateError) { await reply(chatId, "ثبت قیمت Stars انجام نشد.", mainKeyboard()); return; }
+  await getDb().from("admin_audit_logs").insert({
+    telegram_user_id: userId, action: perGb ? "telegram_stars_per_gb_updated" : "telegram_stars_price_updated",
+    entity_type: "product", entity_id: product.id,
+    details: { stars, price_toman: tomanPrice || null },
+  });
+  await reply(chatId, "✅ قیمت Stars برای " + slug + " ثبت شد: " + stars + (perGb ? " استارز به‌ازای هر GB" : " استارز برای هر واحد") + ".", mainKeyboard());
+}
+
+async function adminSendInvoice(chatId: number, userId: number, orderNumber: number) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  if (!Number.isInteger(orderNumber) || orderNumber <= 0) {
+    await reply(chatId, "فرمت: /invoice order_number", mainKeyboard());
+    return;
+  }
+  const { data: order, error } = await getDb().from("orders")
+    .select("id,order_number,customer_telegram_id,telegram_chat_id,payment_method,payment_status")
+    .eq("order_number", orderNumber).maybeSingle();
+  if (error || !order || order.payment_method !== "telegram_stars" || order.payment_status !== "pending") {
+    await reply(chatId, "سفارش در انتظار پرداخت با این شماره پیدا نشد.", mainKeyboard());
+    return;
+  }
+  const { data: items, error: itemError } = await getDb().from("order_items")
+    .select("quantity,configuration,products(slug,title,metadata)")
+    .eq("order_id", order.id);
+  if (itemError || !items?.length) { await reply(chatId, "اقلام سفارش پیدا نشدند.", mainKeyboard()); return; }
+  let total = 0;
+  let title = "سفارش ITACHI";
+  for (const item of items) {
+    const product = item.products as unknown as { slug: string; title: Record<string, string>; metadata: Record<string, unknown> } | null;
+    if (!product) { await reply(chatId, "اطلاعات محصول سفارش کامل نیست.", mainKeyboard()); return; }
+    const meta = product.metadata ?? {};
+    if (meta.price_on_request === true) { await reply(chatId, "ابتدا قیمت تومانی محصول " + product.slug + " را از حالت استعلام خارج و سپس مبلغ Stars را ثبت کن.", mainKeyboard()); return; }
+    let unitStars = Number(meta.telegram_stars_price ?? 0);
+    if (meta.unit === "GB" && Number(meta.telegram_stars_per_gb) > 0) {
+      const config = item.configuration as Record<string, unknown>;
+      unitStars = Number(meta.telegram_stars_per_gb) * Number(config?.volume_gb ?? 0);
+    }
+    if (!Number.isInteger(unitStars) || unitStars <= 0) {
+      await reply(chatId, "قیمت Stars محصول " + product.slug + " هنوز ثبت نشده است.", mainKeyboard());
+      return;
+    }
+    total += unitStars * Number(item.quantity);
+    title = product.title?.fa ?? product.slug;
+  }
+  const { error: updateError } = await getDb().from("orders")
+    .update({ payment_reference: "xtr:" + total })
+    .eq("id", order.id).eq("payment_status", "pending");
+  if (updateError) { await reply(chatId, "ثبت مبلغ فاکتور انجام نشد.", mainKeyboard()); return; }
+  const payload = "itachi:" + order.id + ":" + order.customer_telegram_id;
+  try {
+    await telegram("sendInvoice", {
+      chat_id: order.telegram_chat_id ?? order.customer_telegram_id,
+      title: ("ITACHI · " + title).slice(0, 32),
+      description: ("سفارش ITACHI DIGITAL #" + order.order_number + " · پرداخت با Telegram Stars").slice(0, 255),
+      payload, provider_token: "", currency: "XTR",
+      prices: [{ label: "سفارش #" + order.order_number, amount: total }],
+      start_parameter: "itachi-" + order.order_number,
+    });
+    await reply(chatId, "✅ فاکتور " + total + " استارزی برای سفارش #" + order.order_number + " ارسال شد.", mainKeyboard());
+  } catch (error) {
+    await reply(chatId, "ارسال فاکتور انجام نشد: " + String(error).slice(0, 200), mainKeyboard());
+  }
+}
+
+async function showStarsPrices(chatId: number, userId: number) {
+  if (!isAdmin(userId)) { await reply(chatId, "دسترسی ندارید.", mainKeyboard()); return; }
+  const products = await loadProducts();
+  const lines = ["مدیریت قیمت Telegram Stars", ""];
+  for (const product of products) {
+    const meta = product.metadata ?? {};
+    const price = meta.telegram_stars_price ?? meta.telegram_stars_per_gb ?? "تنظیم نشده";
+    lines.push(product.slug + " — " + String(price));
+  }
+  lines.push("", "ثبت قیمت: /setstars slug stars [price_toman]");
+  lines.push("قیمت هر گیگ: /setstarsgb slug stars_per_gb");
+  lines.push("صدور فاکتور سفارش: /invoice order_number");
+  await reply(chatId, lines.join("\n"), mainKeyboard());
+}
+
 async function showPaymentInfo(chatId: number) {
   await reply(chatId,
     "💎 روش پرداخت سفارش‌های دیجیتال\n\nپرداخت درون تلگرام فقط با Telegram Stars و واحد XTR انجام می‌شود.\n\nدر حال حاضر مبلغ Stars برای بخشی از محصولات هنوز در تنظیمات ثبت نشده؛ برای این موارد درخواست سفارش ثبت می‌شود و پس از تعیین مبلغ، فاکتور Stars صادر خواهد شد.\n\nپرداخت خودکار با کارت یا رمزارز در این ربات فعال نیست.",
@@ -699,6 +818,10 @@ async function handlePrivateMessage(message: TelegramMessage) {
     return;
   }
 
+  if (command === "/setstars") { await adminSetStars(chatId, user.id, text, false); return; }
+  if (command === "/setstarsgb") { await adminSetStars(chatId, user.id, text, true); return; }
+  if (command === "/starsprices") { await showStarsPrices(chatId, user.id); return; }
+  if (command === "/invoice") { await adminSendInvoice(chatId, user.id, Number(text.trim().split(/\\s+/)[1])); return; }
   if (command === "/terms") { await showTerms(chatId, user.id); return; }
   if (command === "/help") { await showHelp(chatId); return; }
   if (command === "/support" || command === "/paysupport") {
