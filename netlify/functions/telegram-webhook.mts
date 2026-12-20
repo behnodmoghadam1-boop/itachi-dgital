@@ -68,6 +68,11 @@ function isAdmin(userId: number) {
   return ids.includes(String(userId));
 }
 
+function isOwner(userId: number) {
+  const ownerId = env("TELEGRAM_OWNER_ID");
+  return Boolean(ownerId) && ownerId === String(userId) && isAdmin(userId);
+}
+
 export default async (req: Request) => {
   if (req.method === "GET") {
     return Response.json({
@@ -210,20 +215,22 @@ export default async (req: Request) => {
   }
 
   if (command === "/owner" || text === "OWNER ITACHI") {
-    if (!isAdmin(user.id)) {
-      await reply(chatId, "این بخش فقط برای مدیران تأییدشده فعال است. شناسه عددی شما ثبت نشده است.");
+    if (!isOwner(user.id)) {
+      await reply(chatId, "دسترسی Owner تأیید نشد. این دستور فقط برای شناسه ثبت‌شده در TELEGRAM_OWNER_ID فعال است.");
+      return Response.json({ ok: true });
+    }
+    const keyboard = adminKeyboard();
+    if (!keyboard) {
+      await reply(chatId, "پنل مدیریت هنوز آدرس وب‌اپ ندارد. متغیر TELEGRAM_WEBAPP_URL را در Netlify بررسی کنید.");
       return Response.json({ ok: true });
     }
     await reply(chatId,
-      `پنل پایه مدیر ITACHI DIGITAL فعال است.
-شناسه مدیر: ${user.id}
+      `سلام مالک ITACHI DIGITAL 👑
+هویت شما تأیید شد.
 
-دستورهای فعلی:
- /status — بررسی اتصال ربات
- /id — نمایش شناسه عددی
-
-برای فعال‌شدن دسترسی مدیران دیگر، شناسه عددی هر مدیر باید در متغیر محرمانه TELEGRAM_ADMIN_IDS در Netlify ثبت شود.
-مدیریت سفارش‌ها، پرداخت‌ها و محصولات هنوز به پنل مدیریتی و اتصال دیتابیس نیاز دارد.`
+از دکمه زیر پنل مدیریت را باز کنید. ورود به پنل دوباره در سرور بررسی می‌شود؛ صرف داشتن لینک دسترسی ایجاد نمی‌کند.
+شناسه مالک: ${user.id}`,
+      keyboard
     );
     return Response.json({ ok: true });
   }
