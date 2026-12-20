@@ -190,12 +190,19 @@ async function showProduct(chatId: number, product: Product, locale = "fa") {
     meta.requires_customer_image === true ? "برای انجام این سفارش به عکس شما نیاز است؛ پس از ثبت درخواست، پشتیبانی برای دریافت فایل راهنمایی می‌کند." : "",
     isQuote(product) ? "این محصول قبل از پرداخت نیاز به استعلام قیمت دارد." : "",
   ].filter(Boolean).join("\n");
-  await reply(chatId, details, {
+  const markup = {
     inline_keyboard: [
       [{ text: "➕ افزودن به سبد خرید", callback_data: "add:" + product.id }],
       [{ text: "🛒 مشاهده سبد خرید", callback_data: "cart" }],
     ],
-  });
+  };
+  if (product.image_url) {
+    try {
+      await telegram("sendPhoto", { chat_id: chatId, photo: product.image_url, caption: details.slice(0, 1024), reply_markup: markup });
+      return;
+    } catch { /* Fall back to a text product card if Telegram cannot fetch the image. */ }
+  }
+  await reply(chatId, details, markup);
 }
 
 async function addItem(session: CartSession, product: Product, configuration: Record<string, unknown>) {
