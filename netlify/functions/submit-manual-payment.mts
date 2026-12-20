@@ -97,7 +97,7 @@ export default async (req: Request) => {
   } else {
     network = String(body.network ?? "").toUpperCase();
     txHash = typeof body.transactionHash === "string" ? body.transactionHash.trim() : "";
-    if (!["TON", "TRON"].includes(network) || !/^[a-fA-F0-9]{32,128}$/.test(txHash)) {
+    if (typeof network !== "string" || !["TON", "TRON"].includes(network) || !/^[a-fA-F0-9]{32,128}$/.test(txHash)) {
       return json({ error: "Provide a valid TON or TRON transaction hash." }, 400);
     }
   }
