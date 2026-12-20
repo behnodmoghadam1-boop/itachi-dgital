@@ -169,6 +169,7 @@ async function showProductList(chatId: number, products: Product[], title: strin
     if (nav.length) rows.push(nav);
   }
   await reply(chatId, title + "\n\n" + products.length + " محصول فعال؛ برای دیدن جزئیات انتخاب کن:", { inline_keyboard: rows });
+  await reply(chatId, "برای سبد خرید، سفارش‌ها یا بخش‌های دیگر از منوی پایین استفاده کن.", mainKeyboard());
 }
 
 async function showProduct(chatId: number, product: Product) {
@@ -481,7 +482,7 @@ async function handlePendingText(chatId: number, user: TelegramUser, text: strin
   if (pending.type === "support" || pending.type === "payment" || pending.type === "refund") {
     session.pending_action = {};
     await saveSession(session);
-    await submitSupport(chatId, user, text, pending.type);
+    await submitSupport(chatId, user, text, pending.type as "support" | "payment" | "refund");
     return true;
   }
   return false;
@@ -555,7 +556,6 @@ async function handleCallback(query: TelegramCallback) {
   }
   if (data.startsWith("qty:")) {
     const parts = data.split(":");
-    const item = (await getSession(userId, chatId)).items.find((entry) => entry.product_id === parts[2]);
     const session = await getSession(userId, chatId);
     const current = session.items.find((entry) => entry.product_id === parts[2]);
     if (current) {
@@ -729,7 +729,11 @@ async function handlePrivateMessage(message: TelegramMessage) {
   }
 
   const session = await getSession(user.id, chatId);
-  if (await handlePendingText(chatId, user, text, session)) return;
+  const menuLabels = ["🛍 خرید محصولات", "🗂 دسته‌بندی‌ها", "🛒 سبد خرید", "📦 سفارش‌های من", "🔎 جستجوی محصول", "💎 پرداخت با استارز", "🎁 گیفت و NFT", "🆘 پشتیبانی", "📜 قوانین خرید", "🏠 خانه"];
+  if (menuLabels.includes(text)) {
+    session.pending_action = {};
+    await saveSession(session);
+  } else if (await handlePendingText(chatId, user, text, session)) return;
 
   if (text === "🛍 خرید محصولات" || text === "🗂 دسته‌بندی‌ها" || text === "🎁 گیفت و NFT") {
     if (text === "🎁 گیفت و NFT") {
